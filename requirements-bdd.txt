@@ -1,0 +1,33 @@
+# AI-BDD 改造独立依赖清单
+#
+# 说明：
+# - 当前文件不替换现有 requirements.txt。
+# - 第一阶段用于 behave + OpenAPI + 参数化能力试运行。
+# - 版本使用下限约束，避免强行追随最新版本造成环境不稳定。
+
+# BDD 执行
+behave>=1.2.6
+
+# Allure 报告
+allure-behave>=2.13.2
+
+# HTTP 请求
+requests>=2.31.0
+
+# YAML / JSON / 模板参数化
+PyYAML>=6.0.1
+Jinja2>=3.1.0
+
+# 响应字段提取与结构校验
+jsonpath-ng>=1.6.1
+jsonschema>=4.0.0
+
+# OpenAPI 解析、校验与契约测试
+openapi-spec-validator>=0.7.0
+prance>=23.6.21.0
+openapi-core>=0.19.0
+schemathesis>=3.25.0
+
+# 数据源
+PyMySQL>=1.1.0
+openpyxl>=3.1.0
