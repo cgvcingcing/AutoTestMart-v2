@@ -26,6 +26,11 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
     prefix = operation.operation_id
     datasets: dict[str, dict[str, Any]] = {
         f"{prefix}.openapi_positive": {
+            "title": f"{operation.summary or operation.operation_id} 正向用例",
+            "purpose": "验证接口使用 OpenAPI schema 生成的正向数据可正常执行",
+            "coverage": "positive",
+            "input_summary": _input_summary(base),
+            "expected_result": "HTTP 200",
             "_method": "positive",
             "_source": "openapi_schema",
             **base,
@@ -36,6 +41,11 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
         missing = dict(base)
         missing.pop(field, None)
         datasets[f"{prefix}.missing_{field}"] = {
+            "title": f"缺少 {field}",
+            "purpose": f"验证缺少必填字段 {field} 时接口响应符合预期",
+            "coverage": "negative_required",
+            "input_summary": _input_summary(missing),
+            "expected_result": "按接口定义校验必填字段",
             "_method": "negative_required",
             "_source": "openapi_schema",
             "_field": field,
@@ -50,6 +60,11 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
             empty = dict(base)
             empty[field] = ""
             datasets[f"{prefix}.empty_{field}"] = {
+                "title": f"{field} 为空",
+                "purpose": f"验证 {field} 为空时接口响应符合预期",
+                "coverage": "equivalence_empty",
+                "input_summary": _input_summary(empty),
+                "expected_result": "按接口定义校验空值",
                 "_method": "equivalence_empty",
                 "_source": "openapi_schema",
                 "_field": field,
@@ -60,6 +75,11 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
                 min_boundary = dict(base)
                 min_boundary[field] = "x" * min_length
                 datasets[f"{prefix}.min_{field}"] = {
+                    "title": f"{field} 最小长度边界",
+                    "purpose": f"验证 {field} 取最小长度时接口响应符合预期",
+                    "coverage": "boundary_min",
+                    "input_summary": _input_summary(min_boundary),
+                    "expected_result": "按接口定义校验最小边界",
                     "_method": "boundary_min",
                     "_source": "openapi_schema",
                     "_field": field,
@@ -70,6 +90,11 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
                 max_boundary = dict(base)
                 max_boundary[field] = "x" * int(max_length)
                 datasets[f"{prefix}.max_{field}"] = {
+                    "title": f"{field} 最大长度边界",
+                    "purpose": f"验证 {field} 取最大长度时接口响应符合预期",
+                    "coverage": "boundary_max",
+                    "input_summary": _input_summary(max_boundary),
+                    "expected_result": "按接口定义校验最大边界",
                     "_method": "boundary_max",
                     "_source": "openapi_schema",
                     "_field": field,
@@ -79,6 +104,11 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
                 over_boundary = dict(base)
                 over_boundary[field] = "x" * (int(max_length) + 1)
                 datasets[f"{prefix}.over_max_{field}"] = {
+                    "title": f"{field} 超过最大长度",
+                    "purpose": f"验证 {field} 超过最大长度时接口响应符合预期",
+                    "coverage": "negative_boundary",
+                    "input_summary": _input_summary(over_boundary),
+                    "expected_result": "按接口定义校验越界值",
                     "_method": "negative_boundary",
                     "_source": "openapi_schema",
                     "_field": field,
@@ -107,3 +137,7 @@ def _valid_value(name: str, schema: dict[str, Any]) -> Any:
         return {}
     min_length = int(schema.get("minLength", 1))
     return "x" * max(min_length, 1)
+
+
+def _input_summary(values: dict[str, Any]) -> str:
+    return "; ".join(f"{key}={value!r}" for key, value in values.items()) if values else "无输入参数"

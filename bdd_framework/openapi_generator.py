@@ -116,6 +116,11 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
 
     datasets: dict[str, dict[str, Any]] = {
         f"openapi.{slug}.positive": {
+            "title": f"{operation.summary or operation.operation_id} 正向用例",
+            "purpose": "验证接口使用自动生成的正向数据可正常执行",
+            "coverage": "positive",
+            "input_summary": _input_summary(base),
+            "expected_result": _expected_result(base["expected_status_code"]),
             "_method": "positive",
             "_source": "openapi_auto",
             **base,
@@ -131,6 +136,11 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
         empty = dict(base)
         empty[name] = ""
         datasets[f"openapi.{slug}.empty_{name}"] = {
+            "title": f"{name} 为空",
+            "purpose": f"验证 {name} 为空时接口响应符合预期",
+            "coverage": "equivalence_empty",
+            "input_summary": _input_summary(empty),
+            "expected_result": _expected_result(empty["expected_status_code"]),
             "_method": "equivalence_empty",
             "_source": "openapi_auto",
             "_field": name,
@@ -141,6 +151,11 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
             missing.pop(name, None)
             missing["expected_status_code"] = 400
             datasets[f"openapi.{slug}.missing_{name}"] = {
+                "title": f"缺少 {name}",
+                "purpose": f"验证缺少必填参数 {name} 时接口响应符合预期",
+                "coverage": "negative_required",
+                "input_summary": _input_summary(missing),
+                "expected_result": _expected_result(missing["expected_status_code"]),
                 "_method": "negative_required",
                 "_source": "openapi_auto",
                 "_field": name,
@@ -152,6 +167,11 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
             empty = dict(base)
             empty[field] = ""
             datasets[f"openapi.{slug}.empty_{field}"] = {
+                "title": f"{field} 为空",
+                "purpose": f"验证 {field} 为空时接口响应符合预期",
+                "coverage": "equivalence_empty",
+                "input_summary": _input_summary(empty),
+                "expected_result": _expected_result(empty["expected_status_code"]),
                 "_method": "equivalence_empty",
                 "_source": "openapi_auto",
                 "_field": field,
@@ -163,7 +183,15 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
 
 def _generate_feature(operation: OpenApiOperation, case_id: str, datasets: dict[str, dict[str, Any]]) -> str:
     examples = "\n".join(
-        f"      | {dataset_id} | {dataset.get('expected_status_code', 200)} |"
+        "      | {case_id} | {title} | {dataset_id} | {input_summary} | {expected_result} | {coverage} | {status_code} |".format(
+            case_id=_table_cell(case_id),
+            title=_table_cell(dataset.get("title", "")),
+            dataset_id=_table_cell(dataset_id),
+            input_summary=_table_cell(dataset.get("input_summary", "")),
+            expected_result=_table_cell(dataset.get("expected_result", "")),
+            coverage=_table_cell(dataset.get("coverage", dataset.get("_method", ""))),
+            status_code=_table_cell(dataset.get("expected_status_code", 200)),
+        )
         for dataset_id, dataset in datasets.items()
     )
     title = operation.summary or operation.operation_id
@@ -181,7 +209,7 @@ def _generate_feature(operation: OpenApiOperation, case_id: str, datasets: dict[
     并且 响应体应符合 OpenAPI schema
 
     例子:
-      | dataset_id | status_code |
+      | case_id | title | dataset_id | input_summary | expected_result | coverage | status_code |
 {examples}
 """
 
@@ -243,6 +271,23 @@ def _valid_value(name: str, schema: dict[str, Any]) -> Any:
         return {}
     min_length = int(schema.get("minLength", 1))
     return "x" * max(min_length, 1)
+
+
+def _input_summary(values: dict[str, Any]) -> str:
+    pairs = []
+    for key, value in values.items():
+        if key == "expected_status_code":
+            continue
+        pairs.append(f"{key}={value!r}")
+    return "; ".join(pairs) if pairs else "无输入参数"
+
+
+def _expected_result(status_code: Any) -> str:
+    return f"HTTP {status_code}"
+
+
+def _table_cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
 
 
 def _resolve_ref(ref: str, spec: dict[str, Any]) -> dict[str, Any]:

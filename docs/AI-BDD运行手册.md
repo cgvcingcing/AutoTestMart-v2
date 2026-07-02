@@ -102,21 +102,27 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py --no-clean
 
 ### 3.1 清理本地运行产物
 
-正式跑新需求前，建议先清理上一次运行结果：
+正式跑新需求前，如需清理上一次 AI-BDD 生成产物：
 
 ```bash
-venv/bin/python scripts/clean_runtime_outputs.py
+venv/bin/python scripts/clean_ai_bdd_artifacts.py
 ```
 
 如需先预览清理范围：
 
 ```bash
-venv/bin/python scripts/clean_runtime_outputs.py --dry-run
+venv/bin/python scripts/clean_ai_bdd_artifacts.py --dry-run
 ```
 
-如果 `real.yaml` 配置了 `artifact_paths.output.root`，该脚本默认只清理外置输出目录。
+如果 `real.yaml` 配置了 `artifact_paths.output.root`，该脚本会清理该外置输出目录。
 
-如果没有配置外置输出目录，该脚本会清理项目内 Allure 结果、质量报告、Python 缓存，以及 OpenAPI/generated feature/test_data 下生成的接口自动化资产。
+如果没有配置外置输出目录，该脚本会清理项目内 Allure 结果、质量报告、Python 缓存，以及 OpenAPI/generated feature/test_data 下生成的接口自动化资产。因此它的职责是“清理 AI-BDD 生成产物”，不是只清理 runtime outputs。
+
+旧命名兼容入口仍保留：
+
+```bash
+venv/bin/python scripts/clean_runtime_outputs.py --dry-run
+```
 
 保留：
 
@@ -135,7 +141,7 @@ venv/bin/python scripts/clean_runtime_outputs.py --dry-run
 venv/bin/python scripts/generate_openapi_datasets.py
 ```
 
-输出：
+输出位置由 `test_data/env/real.yaml` 的 `artifact_paths.output.datasets` 决定；未配置外置输出时回退到：
 
 ```text
 test_data/datasets/openapi_generated_datasets.yaml
@@ -149,11 +155,13 @@ test_data/datasets/openapi_generated_datasets.yaml
 venv/bin/behave features/generated -f pretty
 ```
 
-执行 OpenAPI 自动生成的 feature：
+执行 OpenAPI 自动生成的 feature（项目内 fallback 模式）：
 
 ```bash
 venv/bin/behave features/generated_openapi -f pretty
 ```
+
+如果配置了外置输出目录，推荐使用一键脚本执行；它会自动把 `features/environment.py` 和通用 steps 复制到外置 feature 根目录，并执行外置 feature。
 
 ### 4.3 执行 behave 并生成 Allure 结果
 
@@ -175,6 +183,9 @@ venv/bin/python scripts/generate_quality_report.py
 ```text
 reports/quality_coverage/coverage_summary.md
 reports/quality_coverage/scenario_api_trace_matrix.csv
+reports/quality_coverage/matcher_debug_matrix.csv
+reports/quality_coverage/human_execution_report.md
+reports/quality_coverage/failed_cases.md
 ```
 
 ### 4.5 生成 Allure HTML 报告
@@ -240,7 +251,7 @@ features/generated/
 venv/bin/python scripts/generate_openapi_artifacts.py
 ```
 
-该命令会基于 `api_specs/openapi/` 下的 OpenAPI 自动生成：
+该命令会基于 `real.yaml.artifact_paths.input.openapi` 配置的 OpenAPI 自动生成产物；未配置外置输入时回退读取 `api_specs/openapi/`。输出目录由 `real.yaml.artifact_paths.output` 决定，未配置外置输出时回退到：
 
 ```text
 features/generated_openapi/
@@ -263,13 +274,17 @@ cases:
       json:
         username: "{{ username }}"
         password: "{{ password }}"
-    extract:
-      access_token: "$..access_token"
     assert:
       status_code: 200
 ```
 
 接口用例统一走真实 HTTP 请求。`base_url` 和通用鉴权头统一放在 `test_data/env/real.yaml`，case 中的 headers 会与环境 headers 合并，case headers 优先。
+
+注意：当前 case YAML 中的 `extract` 字段不会被执行器自动处理。响应字段提取应使用通用 Gherkin 步骤：
+
+```gherkin
+并且 保存响应字段 "$..access_token" 为 "access_token"
+```
 
 ### 6.4 新增或调整数据集
 
@@ -329,6 +344,24 @@ operation_mappings:
 ```
 
 当前外置数据源支持 `yaml`、`yaml_dir`、`json`、`json_dir`、`json_sql_export`、`csv`、`csv_dir`、`excel`、`excel_dir`。数据库查询型数据源规划在第三阶段。
+
+OpenAPI 自动生成的 `Scenario Outline Examples` 当前使用以下通用字段：
+
+```gherkin
+| case_id | title | dataset_id | input_summary | expected_result | coverage | status_code |
+```
+
+字段含义：
+
+- `case_id`：接口用例 ID，用于追踪到 case YAML。
+- `title`：数据行的人类可读标题。
+- `dataset_id`：数据集 ID，用于执行时加载参数。
+- `input_summary`：关键输入数据摘要。
+- `expected_result`：执行前可知的预期结果。
+- `coverage`：质量覆盖类型，例如 positive、equivalence_empty、negative_required。
+- `status_code`：状态码断言入参。
+
+执行后产生的 `actual_result`、`assertion_result`、`failure_root_cause` 会进入 `human_execution_report.md` 和 `failed_cases.md`，不写入 Examples。
 
 CSV 数据源示例：
 
@@ -392,6 +425,12 @@ env:
 如果调整了 `dataset_templates.expand.limit` 或更换了数据源，可同步 feature 的 Examples：
 
 ```bash
+venv/bin/python scripts/sync_feature_examples.py <feature目录>
+```
+
+例如项目内 fallback 模式：
+
+```bash
 venv/bin/python scripts/sync_feature_examples.py features/generated_openapi
 ```
 
@@ -400,28 +439,17 @@ venv/bin/python scripts/sync_feature_examples.py features/generated_openapi
 正式执行新业务前建议运行：
 
 ```bash
-venv/bin/python scripts/clean_runtime_outputs.py
+venv/bin/python scripts/clean_ai_bdd_artifacts.py
 ```
 
-默认只清理报告、Allure 结果和 Python 缓存。若需要清理自动生成资产，可显式增加参数：
+该命令会保留 `test_data/env/real.yaml`、`test_data/env/real.example.yaml`、README 和 `.gitkeep`。
 
-```bash
-venv/bin/python scripts/clean_runtime_outputs.py \
-  --include-test-data-assets \
-  --include-generated-features \
-  --include-openapi-specs
-```
-
-该命令会保留 `test_data/env/real.yaml`、`test_data/env/real.example.yaml`、README 和 `.gitkeep`，清理 `test_data/cases`、`test_data/datasets`、`test_data/external_sources`、`features/generated*`、`api_specs/openapi` 下的生成文件。
+配置了 `artifact_paths.output.root` 时，会清理外置输出目录。未配置外置输出目录时，会清理项目内 `test_data/cases`、`test_data/datasets`、`test_data/external_sources`、`features/generated*`、`api_specs/openapi` 下的生成文件，以及报告和缓存。
 
 执行前可先预览：
 
 ```bash
-venv/bin/python scripts/clean_runtime_outputs.py \
-  --include-test-data-assets \
-  --include-generated-features \
-  --include-openapi-specs \
-  --dry-run
+venv/bin/python scripts/clean_ai_bdd_artifacts.py --dry-run
 ```
 
 ### 6.6 执行主线链路
@@ -436,7 +464,7 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 - 真实接口执行需要真实 base_url、账号、密码、鉴权规则。
 - OpenAPI 匹配当前是规则化可审查匹配，后续可接入 AI 语义匹配增强。
 - Schemathesis 已安装，并提供 `scripts/run_schemathesis_contract.py`，真实契约测试需要真实服务 base_url。
-- 质量覆盖报告当前已合并 behave passed 执行记录，失败原因和阻塞原因聚合后续继续增强。
+- 质量覆盖报告当前已合并 behave 最终场景状态；失败原因聚合已输出到 `failed_cases.md`，blocked/skipped 的细分原因仍可继续增强。
 
 ## 7.1 OpenAPI 自动生成
 
@@ -453,7 +481,7 @@ venv/bin/python scripts/generate_openapi_artifacts.py \
   --operation-id findFlashSaleSessionUsingGET__api_flash-sale_v2_session
 ```
 
-输出位置：
+输出位置由 `test_data/env/real.yaml` 的 `artifact_paths.output` 决定；未配置外置输出时回退到：
 
 ```text
 features/generated_openapi/
@@ -476,6 +504,12 @@ test_data/env/real.yaml
 ```
 
 执行：
+
+```bash
+venv/bin/python scripts/run_ai_bdd_pipeline.py
+```
+
+如需手动执行项目内 fallback feature，可使用：
 
 ```bash
 venv/bin/behave features/generated_openapi -f pretty

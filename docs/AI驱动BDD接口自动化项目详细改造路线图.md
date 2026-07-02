@@ -58,11 +58,11 @@
 | OpenAPI 数据生成 | `scripts/generate_openapi_datasets.py` | 已完成 |
 | 响应 schema 递归校验 | 支持 `$ref`、`allOf`、object、array、required、基础类型 | 已完成 |
 | Allure 集成 | behave 执行时输出 `reports/allure-results`，可生成 HTML | 已完成 |
-| 质量覆盖报告 | `scripts/generate_quality_report.py` | 已完成 |
+| 质量覆盖报告 | `scripts/generate_quality_report.py` | 基础完成，原因聚合持续增强 |
 | 统一质量报告 | `scripts/generate_unified_quality_report.py` | 已完成 |
 | Schemathesis 入口 | `scripts/run_schemathesis_contract.py` | 已提供入口 |
 | AI 产物生成入口 | `bdd_framework/ai_pipeline.py` 当前为模板化可插拔实现 | 已提供入口 |
-| 运行产物清理 | `scripts/clean_runtime_outputs.py` | 已完成 |
+| AI-BDD 生成产物清理 | `scripts/clean_ai_bdd_artifacts.py`，旧 `clean_runtime_outputs.py` 兼容转调 | 已完成 |
 
 ## 3. 技术栈
 
@@ -179,8 +179,11 @@ venv/bin/python scripts/generate_openapi_artifacts.py
 - 读取并校验 OpenAPI 文档。
 - 建立 operation 索引。
 - 从 query/header/path/body schema 生成请求模板。
-- 生成正向、空值、缺失等基础数据集。
+- 生成正向、空值、缺失等基础数据集，并补充 title、purpose、coverage、input_summary、expected_result 等人类语义字段。
+- 自动生成的 Examples 保留执行前可知字段：case_id、title、dataset_id、input_summary、expected_result、coverage、status_code。
 - 自动生成真实 HTTP 用例。
+
+如果 `test_data/env/real.yaml` 配置了 `artifact_paths.output.root`，上述 feature/case/dataset 会输出到外置目录；项目内目录是未配置外置输出时的 fallback。
 
 ### 5.4 执行与断言
 
@@ -228,7 +231,10 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 - `reports/allure-results/`
 - `reports/allure-report/`
 - `reports/quality_coverage/scenario_api_trace_matrix.csv`
+- `reports/quality_coverage/matcher_debug_matrix.csv`
 - `reports/quality_coverage/coverage_summary.md`
+- `reports/quality_coverage/human_execution_report.md`
+- `reports/quality_coverage/failed_cases.md`
 - `reports/quality_coverage/unified_quality_report.md`
 
 质量覆盖关注：
@@ -236,8 +242,11 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 - BDD 场景覆盖情况
 - OpenAPI operation 覆盖情况
 - 场景与接口匹配置信度
-- 执行状态
-- blocked/failed 原因
+- 最终场景执行状态
+- failed 原因聚合
+- blocked/skipped 原因持续增强
+
+报告中承载执行后字段：actual_result、assertion_result、failure_root_cause。Examples 不承载这些执行后结果。
 
 ## 6. 分阶段路线
 
@@ -306,7 +315,7 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 - 支持数据库查询型数据源。
 - 目的在于支持多样化测试数据来源。
 
-状态：未开始。
+状态：CSV/Excel 已完成；数据库查询型数据源未开始。
 
 ### 阶段 4：OpenAPI 读取与接口匹配
 
@@ -333,7 +342,7 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 - 不只看通过失败，还能看覆盖质量。
 - 输出请求/响应证据、覆盖情况和阻塞原因。
 
-状态：基础报告已完成；失败和阻塞原因聚合待继续增强。
+状态：基础报告已完成；最终场景状态和 failed 原因聚合已接入，blocked/skipped 原因待继续增强。
 
 ### 阶段 7：AI 全链路流水线
 
@@ -366,12 +375,12 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 
 - 当前主线没有内置业务示例，需先放入真实 OpenAPI、feature、case 或 dataset。
 - 真实接口执行需要真实 base_url、账号、密码、鉴权规则。
-- 外置数据源当前支持 YAML/JSON；CSV/Excel 和数据库查询型数据源属于第三阶段。
+- 外置数据源当前支持 YAML/JSON、SQL 导出 JSON、CSV/Excel；数据库查询型数据源待实现。
 - OpenAPI 匹配当前是规则化可审查匹配，后续可接入 AI 语义匹配增强。
 - Schemathesis 已安装并提供入口，真实契约测试需要真实服务 base_url。
 - Schemathesis 执行结果尚未统一并入质量覆盖报告。
 - AI 产物生成当前为模板化可插拔实现，尚未绑定真实大模型服务。
-- blocked/failed 原因聚合已有字段基础，真实失败接入后需要继续增强。
+- failed 原因聚合已输出到 `failed_cases.md`；blocked/skipped 原因聚合仍需增强。
 
 ## 8. 下一步建议
 
@@ -381,7 +390,7 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 | P0 | 接入真实业务环境和测试数据 | 验证真实 HTTP 执行链路 |
 | P1 | 基于真实 PRD 生成 BDD feature | 验证需求到执行闭环 |
 | P1 | 汇总 Schemathesis 契约测试结果 | 让契约测试进入质量报告 |
-| P1 | 增强 blocked/failed 原因聚合 | 让报告具备问题定位能力 |
+| P1 | 增强 blocked/skipped 原因聚合 | 让报告具备更完整的问题定位能力 |
 | P2 | 接入 AI 语义匹配和生成服务 | 提升场景-接口匹配和产物生成质量 |
 
 ## 9. 执行原则

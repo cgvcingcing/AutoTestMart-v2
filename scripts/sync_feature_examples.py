@@ -156,10 +156,15 @@ def _build_example_rows(template_id: str, case_id: str, header: list[str], table
     for expanded_dataset_id in dataset_ids:
         dataset = get_dataset_for_case(expanded_dataset_id, case)
         row_data = {
+            "case_id": case_id,
+            "title": dataset.get("title", ""),
             "dataset_id": expanded_dataset_id,
+            "input_summary": dataset.get("input_summary", ""),
+            "expected_result": dataset.get("expected_result", ""),
+            "coverage": dataset.get("coverage", dataset.get("_method", "")),
             "status_code": dataset.get("expected_status_code", 200),
         }
-        rows.append(_format_table_row([str(row_data.get(column, "")) for column in header], table_indent))
+        rows.append(_format_table_row([_table_cell(row_data.get(column, "")) for column in header], table_indent))
     return rows
 
 
@@ -213,6 +218,10 @@ def _parse_table_row(line: str) -> list[str]:
 
 def _format_table_row(cells: list[str], indent: str) -> str:
     return f"{indent}| " + " | ".join(str(cell) for cell in cells) + " |"
+
+
+def _table_cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
 
 
 if __name__ == "__main__":

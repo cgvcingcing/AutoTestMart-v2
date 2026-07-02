@@ -112,7 +112,7 @@ def _feature_targets(openapi_feature_dir: Path) -> list[str]:
 def _clean_external_output_root() -> None:
     root = external_output_root()
     if root is None:
-        run([str(PROJECT_ROOT / "venv" / "bin" / "python"), "scripts/clean_runtime_outputs.py"])
+        run([str(PROJECT_ROOT / "venv" / "bin" / "python"), "scripts/clean_ai_bdd_artifacts.py"])
         return
     if root.exists():
         print(f"clean external output: {root}")
