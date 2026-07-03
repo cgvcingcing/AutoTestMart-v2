@@ -35,17 +35,19 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 
 该命令会生成 OpenAPI 参数化数据、生成 OpenAPI BDD 产物、执行 behave，并输出质量覆盖报告。若本机安装 Allure CLI，也会生成 Allure HTML 报告。
 
-运行前清理本地运行产物：
+运行前如需清理本地或外置 AI-BDD 生成产物：
 
 ```bash
-venv/bin/python scripts/clean_runtime_outputs.py
+venv/bin/python scripts/clean_ai_bdd_artifacts.py
 ```
 
 预览将清理哪些文件：
 
 ```bash
-venv/bin/python scripts/clean_runtime_outputs.py --dry-run
+venv/bin/python scripts/clean_ai_bdd_artifacts.py --dry-run
 ```
+
+`scripts/clean_runtime_outputs.py` 作为旧命名兼容入口保留，实际会转调新的清理脚本。
 
 ## 重要文档
 

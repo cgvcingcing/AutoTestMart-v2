@@ -29,7 +29,7 @@
 | `scenario_parser.py` | 解析 feature 场景摘要 |
 | `trace_matrix.py` | 生成场景-接口追踪矩阵 |
 | `data_generator.py` | 基于 OpenAPI schema 生成多维数据集 |
-| `quality_report.py` | 汇总质量覆盖报告 |
+| `quality_report.py` | 汇总质量覆盖报告、执行结果报告和失败聚合 |
 
 一键运行：
 
@@ -49,4 +49,4 @@ venv/bin/python scripts/run_ai_bdd_pipeline.py
 - OpenAPI operation 索引
 - BDD 场景与 OpenAPI 接口追踪矩阵
 - Allure 报告
-- 质量覆盖报告
+- 质量覆盖报告、人类可读执行报告和失败聚合报告

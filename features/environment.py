@@ -12,6 +12,7 @@ def before_all(context):
         "last_case_id": None,
         "last_dataset_id": None,
         "trace": [],
+        "executions": [],
     }
 
 
@@ -24,9 +25,46 @@ def before_scenario(context, scenario):
     }
 
 
+def after_scenario(context, scenario):
+    """Persist final scenario status for coverage reporting."""
+    status = _status_name(getattr(scenario, "status", "unknown"))
+    failed_step, failure_message = _failure_details(scenario)
+    for result in context.scenario_state.get("steps", []):
+        context.ai_bdd["executions"].append(
+            {
+                "feature": context.feature.name,
+                "scenario": scenario.name,
+                "case_id": result.get("case_id"),
+                "dataset_id": result.get("dataset_id"),
+                "http_status_code": result.get("status_code"),
+                "scenario_status": status,
+                "failed_step": failed_step,
+                "failure_message": failure_message,
+                "request": result.get("request", {}),
+                "source": result.get("source"),
+            }
+        )
+
+
 def after_all(context):
     """Persist a lightweight execution summary for coverage reporting."""
     dump_yaml(
         output_quality_report_dir() / "behave_execution_summary.yaml",
-        {"executions": context.ai_bdd.get("trace", [])},
+        {"executions": context.ai_bdd.get("executions", [])},
     )
+
+
+def _status_name(status):
+    """Return a lowercase behave status name."""
+    name = getattr(status, "name", None) or str(status).split(".")[-1]
+    return name.lower()
+
+
+def _failure_details(scenario):
+    """Return the first failed step name and error message."""
+    for step in getattr(scenario, "steps", []):
+        if _status_name(getattr(step, "status", "")) != "failed":
+            continue
+        exception = getattr(step, "exception", None)
+        return step.name, str(exception) if exception else ""
+    return "", ""
