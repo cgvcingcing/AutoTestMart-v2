@@ -6,6 +6,7 @@ from typing import Any
 
 from bdd_framework.artifact_config import output_case_dir, output_dataset_dir, output_feature_dir
 from bdd_framework.openapi_index import OpenApiOperation, build_operation_index
+from bdd_framework.openapi_naming import build_operation_key_map, field_key, operation_identity
 from bdd_framework.yaml_utils import dump_yaml
 
 
@@ -32,29 +33,31 @@ def generate_from_openapi(
     dataset_dir = dataset_dir or output_dataset_dir()
     artifacts: list[GeneratedArtifacts] = []
     operations = build_operation_index()
+    operation_keys = build_operation_key_map(operations)
     for operation in operations:
         if operation_id and operation.operation_id != operation_id:
             continue
-        artifacts.append(_generate_operation(operation, feature_dir, case_dir, dataset_dir))
+        operation_key = operation_keys[operation_identity(operation)]
+        artifacts.append(_generate_operation(operation, operation_key, feature_dir, case_dir, dataset_dir))
     return artifacts
 
 
 def _generate_operation(
     operation: OpenApiOperation,
+    operation_key: str,
     feature_dir: Path,
     case_dir: Path,
     dataset_dir: Path,
 ) -> GeneratedArtifacts:
-    slug = _slug(operation.operation_id)
-    case_id = f"openapi.{slug}"
-    case_path = case_dir / f"openapi_{slug}_cases.yaml"
-    dataset_path = dataset_dir / f"openapi_{slug}_datasets.yaml"
-    feature_path = feature_dir / f"{slug}.feature"
+    case_id = f"api.{operation_key}"
+    case_path = case_dir / f"api_{operation_key}_cases.yaml"
+    dataset_path = dataset_dir / f"api_{operation_key}_datasets.yaml"
+    feature_path = feature_dir / f"{operation_key}.feature"
 
-    datasets = _generate_datasets(operation)
+    datasets = _generate_datasets(operation, operation_key)
     dataset_ids = list(datasets.keys())
-    case = _generate_case(operation, case_id)
-    feature = _generate_feature(operation, case_id, datasets)
+    case = _generate_case(operation, case_id, operation_key)
+    feature = _generate_feature(operation, case_id, operation_key, datasets)
 
     dump_yaml(case_path, {"cases": {case_id: case}})
     dump_yaml(dataset_path, {"datasets": datasets})
@@ -64,7 +67,7 @@ def _generate_operation(
     return GeneratedArtifacts(feature_path, case_path, dataset_path, case_id, dataset_ids)
 
 
-def _generate_case(operation: OpenApiOperation, case_id: str) -> dict[str, Any]:
+def _generate_case(operation: OpenApiOperation, case_id: str, operation_key: str) -> dict[str, Any]:
     request = {
         "method": operation.method,
         "url": f"{{{{ base_url }}}}{operation.path}",
@@ -88,6 +91,7 @@ def _generate_case(operation: OpenApiOperation, case_id: str) -> dict[str, Any]:
     case: dict[str, Any] = {
         "description": operation.summary or operation.operation_id,
         "openapi": {
+            "operation_key": operation_key,
             "operation_id": operation.operation_id,
             "method": operation.method,
             "path": operation.path,
@@ -106,8 +110,7 @@ def _generate_case(operation: OpenApiOperation, case_id: str) -> dict[str, Any]:
     return case
 
 
-def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]:
-    slug = _slug(operation.operation_id)
+def _generate_datasets(operation: OpenApiOperation, operation_key: str) -> dict[str, dict[str, Any]]:
     base = {
         "expected_status_code": 200,
     }
@@ -115,7 +118,12 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
     base.update(_valid_body_values(operation.request_schema))
 
     datasets: dict[str, dict[str, Any]] = {
-        f"openapi.{slug}.positive": {
+        f"api.{operation_key}.positive": {
+            "title": f"{operation.summary or operation.operation_id} 正向用例",
+            "purpose": "验证接口使用自动生成的正向数据可正常执行",
+            "coverage": "positive",
+            "input_summary": _input_summary(base),
+            "expected_result": _expected_result(base["expected_status_code"]),
             "_method": "positive",
             "_source": "openapi_auto",
             **base,
@@ -130,7 +138,12 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
             continue
         empty = dict(base)
         empty[name] = ""
-        datasets[f"openapi.{slug}.empty_{name}"] = {
+        datasets[f"api.{operation_key}.empty_{field_key(name)}"] = {
+            "title": f"{name} 为空",
+            "purpose": f"验证 {name} 为空时接口响应符合预期",
+            "coverage": "equivalence_empty",
+            "input_summary": _input_summary(empty),
+            "expected_result": _expected_result(empty["expected_status_code"]),
             "_method": "equivalence_empty",
             "_source": "openapi_auto",
             "_field": name,
@@ -140,7 +153,12 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
             missing = dict(base)
             missing.pop(name, None)
             missing["expected_status_code"] = 400
-            datasets[f"openapi.{slug}.missing_{name}"] = {
+            datasets[f"api.{operation_key}.missing_{field_key(name)}"] = {
+                "title": f"缺少 {name}",
+                "purpose": f"验证缺少必填参数 {name} 时接口响应符合预期",
+                "coverage": "negative_required",
+                "input_summary": _input_summary(missing),
+                "expected_result": _expected_result(missing["expected_status_code"]),
                 "_method": "negative_required",
                 "_source": "openapi_auto",
                 "_field": name,
@@ -151,7 +169,12 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
         if schema.get("type") == "string":
             empty = dict(base)
             empty[field] = ""
-            datasets[f"openapi.{slug}.empty_{field}"] = {
+            datasets[f"api.{operation_key}.empty_{field_key(field)}"] = {
+                "title": f"{field} 为空",
+                "purpose": f"验证 {field} 为空时接口响应符合预期",
+                "coverage": "equivalence_empty",
+                "input_summary": _input_summary(empty),
+                "expected_result": _expected_result(empty["expected_status_code"]),
                 "_method": "equivalence_empty",
                 "_source": "openapi_auto",
                 "_field": field,
@@ -161,27 +184,40 @@ def _generate_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]
     return datasets
 
 
-def _generate_feature(operation: OpenApiOperation, case_id: str, datasets: dict[str, dict[str, Any]]) -> str:
+def _generate_feature(
+    operation: OpenApiOperation,
+    case_id: str,
+    operation_key: str,
+    datasets: dict[str, dict[str, Any]],
+) -> str:
     examples = "\n".join(
-        f"      | {dataset_id} | {dataset.get('expected_status_code', 200)} |"
+        "      | {case_id} | {title} | {dataset_id} | {input_summary} | {expected_result} | {coverage} | {status_code} |".format(
+            case_id=_table_cell(case_id),
+            title=_table_cell(dataset.get("title", "")),
+            dataset_id=_table_cell(dataset_id),
+            input_summary=_table_cell(dataset.get("input_summary", "")),
+            expected_result=_table_cell(dataset.get("expected_result", "")),
+            coverage=_table_cell(dataset.get("coverage", dataset.get("_method", ""))),
+            status_code=_table_cell(dataset.get("expected_status_code", 200)),
+        )
         for dataset_id, dataset in datasets.items()
     )
     title = operation.summary or operation.operation_id
     return f"""# language: zh-CN
-@ai-generated @api @openapi @{_slug(operation.operation_id)}
+@ai-generated @api @openapi @{operation_key}
 功能: {title} 接口自动化
   为了验证 OpenAPI operation {operation.operation_id}
   作为接口自动化执行者
   我希望系统能按 OpenAPI 参数化数据执行并校验响应
 
-  @REQ-OPENAPI-{_slug(operation.operation_id).upper()} @scenario @openapi-generated
+  @REQ-OPENAPI-{operation_key.upper()} @scenario @openapi-generated
   场景大纲: {title} 参数化执行成功
     当 使用数据集 "<dataset_id>" 执行接口用例 "{case_id}"
     那么 响应状态码应为 <status_code>
     并且 响应体应符合 OpenAPI schema
 
     例子:
-      | dataset_id | status_code |
+      | case_id | title | dataset_id | input_summary | expected_result | coverage | status_code |
 {examples}
 """
 
@@ -245,6 +281,23 @@ def _valid_value(name: str, schema: dict[str, Any]) -> Any:
     return "x" * max(min_length, 1)
 
 
+def _input_summary(values: dict[str, Any]) -> str:
+    pairs = []
+    for key, value in values.items():
+        if key == "expected_status_code":
+            continue
+        pairs.append(f"{key}={value!r}")
+    return "; ".join(pairs) if pairs else "无输入参数"
+
+
+def _expected_result(status_code: Any) -> str:
+    return f"HTTP {status_code}"
+
+
+def _table_cell(value: Any) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
 def _resolve_ref(ref: str, spec: dict[str, Any]) -> dict[str, Any]:
     if not ref.startswith("#/"):
         return {}
@@ -252,13 +305,3 @@ def _resolve_ref(ref: str, spec: dict[str, Any]) -> dict[str, Any]:
     for part in ref[2:].split("/"):
         current = current[part]
     return current
-
-
-def _slug(value: str) -> str:
-    result = []
-    for char in value.lower():
-        if char.isalnum():
-            result.append(char)
-        else:
-            result.append("_")
-    return "".join(result).strip("_")
