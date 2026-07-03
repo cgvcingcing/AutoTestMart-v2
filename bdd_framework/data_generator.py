@@ -3,19 +3,22 @@
 from typing import Any
 
 from bdd_framework.openapi_index import OpenApiOperation, build_operation_index
+from bdd_framework.openapi_naming import build_operation_key_map, field_key, operation_identity
 
 
 def generate_datasets_from_openapi() -> dict[str, dict[str, Any]]:
     """Generate simple positive, negative, and boundary datasets from OpenAPI schemas."""
     generated: dict[str, dict[str, Any]] = {}
-    for operation in build_operation_index():
+    operations = build_operation_index()
+    operation_keys = build_operation_key_map(operations)
+    for operation in operations:
         if not operation.request_schema:
             continue
-        generated.update(_generate_operation_datasets(operation))
+        generated.update(_generate_operation_datasets(operation, operation_keys[operation_identity(operation)]))
     return generated
 
 
-def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[str, Any]]:
+def _generate_operation_datasets(operation: OpenApiOperation, operation_key: str) -> dict[str, dict[str, Any]]:
     properties = operation.request_schema.get("properties", {})
     required = operation.request_schema.get("required", [])
     base = {
@@ -23,9 +26,9 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
         for name, schema in properties.items()
     }
 
-    prefix = operation.operation_id
+    prefix = f"api.{operation_key}"
     datasets: dict[str, dict[str, Any]] = {
-        f"{prefix}.openapi_positive": {
+        f"{prefix}.positive": {
             "title": f"{operation.summary or operation.operation_id} 正向用例",
             "purpose": "验证接口使用 OpenAPI schema 生成的正向数据可正常执行",
             "coverage": "positive",
@@ -40,7 +43,7 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
     for field in required:
         missing = dict(base)
         missing.pop(field, None)
-        datasets[f"{prefix}.missing_{field}"] = {
+        datasets[f"{prefix}.missing_{field_key(field)}"] = {
             "title": f"缺少 {field}",
             "purpose": f"验证缺少必填字段 {field} 时接口响应符合预期",
             "coverage": "negative_required",
@@ -59,7 +62,7 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
 
             empty = dict(base)
             empty[field] = ""
-            datasets[f"{prefix}.empty_{field}"] = {
+            datasets[f"{prefix}.empty_{field_key(field)}"] = {
                 "title": f"{field} 为空",
                 "purpose": f"验证 {field} 为空时接口响应符合预期",
                 "coverage": "equivalence_empty",
@@ -74,7 +77,7 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
             if min_length > 0:
                 min_boundary = dict(base)
                 min_boundary[field] = "x" * min_length
-                datasets[f"{prefix}.min_{field}"] = {
+                datasets[f"{prefix}.min_{field_key(field)}"] = {
                     "title": f"{field} 最小长度边界",
                     "purpose": f"验证 {field} 取最小长度时接口响应符合预期",
                     "coverage": "boundary_min",
@@ -89,7 +92,7 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
             if max_length:
                 max_boundary = dict(base)
                 max_boundary[field] = "x" * int(max_length)
-                datasets[f"{prefix}.max_{field}"] = {
+                datasets[f"{prefix}.max_{field_key(field)}"] = {
                     "title": f"{field} 最大长度边界",
                     "purpose": f"验证 {field} 取最大长度时接口响应符合预期",
                     "coverage": "boundary_max",
@@ -103,7 +106,7 @@ def _generate_operation_datasets(operation: OpenApiOperation) -> dict[str, dict[
 
                 over_boundary = dict(base)
                 over_boundary[field] = "x" * (int(max_length) + 1)
-                datasets[f"{prefix}.over_max_{field}"] = {
+                datasets[f"{prefix}.over_max_{field_key(field)}"] = {
                     "title": f"{field} 超过最大长度",
                     "purpose": f"验证 {field} 超过最大长度时接口响应符合预期",
                     "coverage": "negative_boundary",

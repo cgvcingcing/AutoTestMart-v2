@@ -13,7 +13,7 @@ from bdd_framework.yaml_utils import dump_yaml
 
 def main() -> None:
     datasets = generate_datasets_from_openapi()
-    output = output_dataset_dir() / "openapi_generated_datasets.yaml"
+    output = output_dataset_dir() / "api_generated_datasets.yaml"
     dump_yaml(output, {"datasets": datasets})
     print(f"generated {len(datasets)} datasets -> {output}")
 

@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from bdd_framework.case_loader import find_case, get_dataset_for_case
+from bdd_framework.case_loader import find_case, get_dataset_for_case, load_cases, load_datasets
 from bdd_framework.paths import QUALITY_REPORT_DIR
 from bdd_framework.yaml_utils import load_yaml
 
@@ -53,13 +53,9 @@ def merge_execution_summary(rows: list[dict[str, Any]], path: Path | None = None
 
     summary = load_yaml(path)
     executions = summary.get("executions", [])
+    execution_lookup = _ExecutionLookup(executions)
     for row in rows:
-        matched = [
-            item
-            for item in executions
-            if _same_scenario(row["scenario_name"], item.get("scenario", ""))
-            and _same_operation(row.get("operation_id", ""), item.get("case_id", ""))
-        ]
+        matched = execution_lookup.match(row.get("scenario_name", ""), row.get("operation_id", ""))
         if matched:
             status = _merged_status(matched)
             row["execution_status"] = status
@@ -68,13 +64,13 @@ def merge_execution_summary(rows: list[dict[str, Any]], path: Path | None = None
             row["http_status_code"] = _join_unique(item.get("http_status_code") for item in matched)
             row["id"] = row.get("dataset_id") or row.get("requirement_id") or row.get("scenario_name", "")
             row["title"] = row.get("scenario_name", "")
-            row["expected_result"] = _expected_result(matched, row)
+            row["expected_result"] = _expected_result(matched, row, execution_lookup)
             row["actual_result"] = _actual_result(matched, status)
             row["assertion_result"] = "通过" if status == "passed" else ("未执行" if status == "not_run" else "不通过")
             row["failure_root_cause"] = _join_unique(item.get("failure_message") for item in matched)
             row["failed_step"] = _join_unique(item.get("failed_step") for item in matched)
-            row["input_data"] = _join_unique(_input_data(item) for item in matched)
-            row["quality_coverage"] = _quality_coverage(matched, row)
+            row["input_data"] = _join_unique(_input_data(item, execution_lookup) for item in matched)
+            row["quality_coverage"] = _quality_coverage(matched, row, execution_lookup)
     return rows
 
 
@@ -99,9 +95,17 @@ def normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _same_scenario(matrix_name: str, execution_name: str) -> bool:
     """Return whether a matrix scenario and a behave execution scenario match."""
-    if matrix_name == execution_name:
-        return True
-    return execution_name.startswith(f"{matrix_name} -- @")
+    return matrix_name in _scenario_keys(execution_name)
+
+
+def _scenario_keys(execution_name: str) -> list[str]:
+    """Return lookup keys for a Behave scenario execution name."""
+    if not execution_name:
+        return []
+    keys = [execution_name]
+    if " -- @" in execution_name:
+        keys.append(execution_name.split(" -- @", 1)[0])
+    return list(dict.fromkeys(keys))
 
 
 def _same_operation(operation_id: str, case_id: str) -> bool:
@@ -113,6 +117,69 @@ def _same_operation(operation_id: str, case_id: str) -> bool:
     except KeyError:
         return False
     return case.get("openapi", {}).get("operation_id") == operation_id
+
+
+class _ExecutionLookup:
+    """Cached lookup for merging execution records into trace rows."""
+
+    def __init__(self, executions: list[dict[str, Any]]):
+        self.executions = executions if isinstance(executions, list) else []
+        self.cases = load_cases()
+        self.datasets = load_datasets()
+        self.case_cache: dict[str, dict[str, Any] | None] = dict(self.cases)
+        self.dataset_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self.executions_by_scenario: dict[str, list[dict[str, Any]]] = {}
+        for execution in self.executions:
+            for key in _scenario_keys(str(execution.get("scenario", ""))):
+                self.executions_by_scenario.setdefault(key, []).append(execution)
+
+    def match(self, scenario_name: str, operation_id: str) -> list[dict[str, Any]]:
+        if not scenario_name or not operation_id:
+            return []
+        return [
+            execution
+            for execution in self.executions_by_scenario.get(scenario_name, [])
+            if self.same_operation(operation_id, str(execution.get("case_id", "")))
+        ]
+
+    def same_operation(self, operation_id: str, case_id: str) -> bool:
+        if not operation_id or not case_id:
+            return False
+        case = self.case_for_id(case_id)
+        if not case:
+            return False
+        return case.get("openapi", {}).get("operation_id") == operation_id
+
+    def case_for_id(self, case_id: str) -> dict[str, Any] | None:
+        if not case_id:
+            return None
+        if case_id not in self.case_cache:
+            try:
+                case, _ = find_case(case_id)
+            except KeyError:
+                case = None
+            self.case_cache[case_id] = case
+        return self.case_cache.get(case_id)
+
+    def dataset_for_execution(self, execution: dict[str, Any]) -> dict[str, Any]:
+        case_id = str(execution.get("case_id") or "")
+        dataset_id = str(execution.get("dataset_id") or "")
+        if not case_id or not dataset_id:
+            return {}
+        key = (case_id, dataset_id)
+        if key not in self.dataset_cache:
+            dataset = self.datasets.get(dataset_id)
+            if dataset is None:
+                case = self.case_for_id(case_id)
+                if case:
+                    try:
+                        dataset = get_dataset_for_case(dataset_id, case)
+                    except Exception:
+                        dataset = {}
+                else:
+                    dataset = {}
+            self.dataset_cache[key] = dataset if isinstance(dataset, dict) else {}
+        return self.dataset_cache[key]
 
 
 def _merged_status(executions: list[dict[str, Any]]) -> str:
@@ -141,10 +208,14 @@ def _join_unique(values) -> str:
     return ",".join(normalized)
 
 
-def _expected_result(executions: list[dict[str, Any]], row: dict[str, Any]) -> str:
+def _expected_result(
+    executions: list[dict[str, Any]],
+    row: dict[str, Any],
+    lookup: _ExecutionLookup | None = None,
+) -> str:
     values = []
     for item in executions:
-        dataset = _dataset_for_execution(item)
+        dataset = _dataset_for_execution(item, lookup)
         explicit = dataset.get("expected_result")
         if explicit:
             values.append(str(explicit))
@@ -166,16 +237,20 @@ def _actual_result(executions: list[dict[str, Any]], status: str) -> str:
     return _join_unique(values)
 
 
-def _quality_coverage(executions: list[dict[str, Any]], row: dict[str, Any]) -> str:
+def _quality_coverage(
+    executions: list[dict[str, Any]],
+    row: dict[str, Any],
+    lookup: _ExecutionLookup | None = None,
+) -> str:
     values = []
     for item in executions:
-        dataset = _dataset_for_execution(item)
+        dataset = _dataset_for_execution(item, lookup)
         values.append(dataset.get("coverage") or dataset.get("_method"))
     return _join_unique(values) or row.get("match_confidence", "")
 
 
-def _input_data(execution: dict[str, Any]) -> str:
-    dataset = _dataset_for_execution(execution)
+def _input_data(execution: dict[str, Any], lookup: _ExecutionLookup | None = None) -> str:
+    dataset = _dataset_for_execution(execution, lookup)
     summary = dataset.get("input_summary")
     if summary:
         return str(summary)
@@ -193,7 +268,10 @@ def _input_data(execution: dict[str, Any]) -> str:
     return " ".join(str(part) for part in parts)
 
 
-def _dataset_for_execution(execution: dict[str, Any]) -> dict[str, Any]:
+def _dataset_for_execution(execution: dict[str, Any], lookup: _ExecutionLookup | None = None) -> dict[str, Any]:
+    if lookup is not None:
+        return lookup.dataset_for_execution(execution)
+
     case_id = execution.get("case_id")
     dataset_id = execution.get("dataset_id")
     if not case_id or not dataset_id:

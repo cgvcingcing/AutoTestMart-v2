@@ -144,7 +144,7 @@ venv/bin/python scripts/generate_openapi_datasets.py
 输出位置由 `test_data/env/real.yaml` 的 `artifact_paths.output.datasets` 决定；未配置外置输出时回退到：
 
 ```text
-test_data/datasets/openapi_generated_datasets.yaml
+test_data/datasets/api_generated_datasets.yaml
 ```
 
 ### 4.2 执行 behave
@@ -255,13 +255,13 @@ venv/bin/python scripts/generate_openapi_artifacts.py
 
 ```text
 features/generated_openapi/
-test_data/cases/openapi_*_cases.yaml
-test_data/datasets/openapi_*_datasets.yaml
+test_data/cases/api_*_cases.yaml
+test_data/datasets/api_*_datasets.yaml
 ```
 
 ### 6.3 新增或调整接口用例
 
-在 `test_data/cases/` 增加 YAML，或使用 OpenAPI 自动生成的 `openapi_*_cases.yaml` 后再按真实业务调整：
+在 `test_data/cases/` 增加 YAML，或使用 OpenAPI 自动生成的 `api_*_cases.yaml` 后再按真实业务调整：
 
 ```yaml
 cases:
@@ -288,7 +288,7 @@ cases:
 
 ### 6.4 新增或调整数据集
 
-在 `test_data/datasets/` 增加 YAML，或使用 OpenAPI 自动生成的 `openapi_*_datasets.yaml` 后再按真实业务调整：
+在 `test_data/datasets/` 增加 YAML，或使用 OpenAPI 自动生成的 `api_*_datasets.yaml` 后再按真实业务调整：
 
 ```yaml
 datasets:
@@ -485,8 +485,8 @@ venv/bin/python scripts/generate_openapi_artifacts.py \
 
 ```text
 features/generated_openapi/
-test_data/cases/openapi_*_cases.yaml
-test_data/datasets/openapi_*_datasets.yaml
+test_data/cases/api_*_cases.yaml
+test_data/datasets/api_*_datasets.yaml
 ```
 
 ## 7.2 真实环境执行入口

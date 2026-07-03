@@ -165,8 +165,8 @@ AutoTestMart-v2/
 输出：
 
 - `features/generated_openapi/*.feature`
-- `test_data/cases/openapi_*_cases.yaml`
-- `test_data/datasets/openapi_*_datasets.yaml`
+- `test_data/cases/api_*_cases.yaml`
+- `test_data/datasets/api_*_datasets.yaml`
 
 命令：
 
