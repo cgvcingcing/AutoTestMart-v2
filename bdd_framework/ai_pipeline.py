@@ -55,12 +55,12 @@ def generate_prd(raw_path: Path, clarification_path: Path, output_path: Path) ->
 
 {clarification[:800]}
 
-## 4. 自动化约束
+## 4. 测试设计与自动化约束
 
-- BDD feature 必须使用 `docs/AI-BDD通用步骤协议.md` 中的步骤。
-- OpenAPI 文档放在 `api_specs/openapi/`。
-- 接口用例由 OpenAPI 自动生成或放在 `test_data/cases/`。
-- 参数化数据由 OpenAPI 自动生成或放在 `test_data/datasets/`。
+- 测试用例 Skill 输出设计态业务 Gherkin，不直接引用 case_id、dataset_id 或通用执行步骤。
+- 每个场景必须有稳定 `@SCN-...` 标签，并按 `@api`、`@api-indirect`、`@e2e-pending`、`@unresolved` 标注可观测范围。
+- OpenAPI、环境配置和数据源均由外置工作区配置提供。
+- 设计态场景需经过人工确认 Binding 后，才能编译为接口自动化执行 Feature。
 
 ## 5. 验收标准
 
@@ -74,19 +74,19 @@ def generate_prd(raw_path: Path, clarification_path: Path, output_path: Path) ->
 
 
 def generate_bdd(prd_path: Path, output_path: Path) -> Path:
-    """Generate a BDD draft that follows the generic step protocol."""
+    """Generate a design-state BDD scaffold, not an executable API Feature."""
     content = f"""# language: zh-CN
-@ai-generated @api @draft
-功能: 根据范式 PRD 生成的接口自动化草稿
-  为了验证 PRD 中定义的接口行为
-  作为接口自动化执行者
-  我希望通过通用步骤执行接口用例并输出报告
+@ai-generated @design-bdd @unresolved
+功能: 根据范式 PRD 生成的业务测试设计草稿
+  为了验证 PRD 中定义的业务行为
+  作为业务测试设计者
+  我希望先描述业务前置、动作和可观测结果，再建立接口 Binding
 
-  @REQ-DRAFT-001 @scenario @positive
-  场景: 执行 OpenAPI 自动生成接口用例
-    当 执行接口用例 "请替换为生成的 case_id"
-    那么 响应状态码应为 200
-    并且 响应体应符合 OpenAPI schema
+  @SCN-DRAFT-001 @REQ-DRAFT-001 @unresolved @scenario
+  场景: 待测试用例 Skill 根据范式 PRD 细化的业务行为
+    假如 已确认业务前置条件
+    当 业务参与者执行目标动作
+    那么 系统应产生可观察且待确认的业务结果
 """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(content, encoding="utf-8")

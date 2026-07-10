@@ -12,8 +12,8 @@ Use this skill to turn an input requirement into a structured test design docume
 1. Identifies requirement characteristics.
 2. Selects suitable test case design methods.
 3. Explains why each method is selected.
-4. Generates BDD-compliant test cases.
-5. Preserves traceability from requirement point to test scenario and test case.
+4. Generates design-state business Gherkin test cases.
+5. Preserves traceability from requirement point to a stable scenario ID and later Binding review.
 
 The output should follow an SDD-like structure: background, scope, input/output, analysis, design method selection, BDD cases, coverage matrix, risks, and review checklist.
 
@@ -90,8 +90,18 @@ Rules:
 - Use clear `Given / When / Then / And`.
 - One scenario should verify one business behavior.
 - Use `Scenario Outline` for equivalent classes, boundaries, and repeated data variations.
+- Treat the Gherkin as the test-design source of truth, not as an executable API Feature.
+- Give every scenario one unique and stable ID tag such as `@SCN-SEARCH-001`.
+- Give every scenario exactly one observability-scope tag:
+  - `@api`: the business outcome is directly observable from an API response.
+  - `@api-indirect`: the business outcome is observable through an API sequence or a follow-up query.
+  - `@e2e-pending`: the outcome is UI/device-only and must wait for a future E2E layer.
+  - `@unresolved`: the observability boundary or expected result is not yet clear.
+- Split API and UI observations into separate scenarios. A scenario must never mix both scopes.
 - Use tags for traceability and method origin, for example:
+  - `@SCN-SEARCH-001`
   - `@REQ-001`
+  - `@api`
   - `@equivalence`
   - `@boundary`
   - `@decision-table`
@@ -101,6 +111,9 @@ Rules:
   - `@negative`
 - Do not invent business rules silently. If assumptions are needed, put them in `Assumptions`.
 - Expected results must be observable.
+- Do not output execution-binding details: `case_id`, `dataset_id`, URLs, HTTP methods, operation IDs, JSONPath expressions, generic execution steps, or generated case file paths.
+- Do not claim a scenario is executable or passed. API execution is enabled only after a separate Scenario Binding is reviewed and marked `confirmed`.
+- `@e2e-pending` means retained for future E2E automation; it is neither passed nor failed in the API stage.
 
 ### 5. Produce SDD-like Output
 
@@ -171,8 +184,10 @@ Generate Gherkin.
 
 Use a table:
 
-| Requirement / rule | Design method | BDD scenarios | Coverage status |
-| --- | --- | --- | --- |
+| Requirement / rule | Design method | Scenario ID | Scope | Binding status | Coverage status |
+| --- | --- | --- | --- | --- | --- |
+
+For newly generated designs, use `not_created` as the Binding status. Binding candidates and confirmation belong to the downstream framework, not to this skill.
 
 #### 8. 风险、假设与待确认项
 
@@ -193,7 +208,10 @@ Include:
 - Business rules are traceable.
 - State transitions include valid and invalid transitions.
 - Repeated submissions, timeout, and concurrency are considered where relevant.
-- BDD steps are executable and observable.
+- Every scenario has one stable scenario ID and exactly one scope.
+- API/UI mixed observations have been split into separate scenarios.
+- BDD outcomes are observable without leaking execution-binding details.
+- `@e2e-pending` scenarios are retained without being counted as passed or failed.
 
 ## Quality Bar
 
@@ -202,6 +220,6 @@ The output is acceptable only if:
 - Method selection is justified by requirement evidence.
 - BDD cases are not generic.
 - Each scenario has clear expected behavior.
-- Coverage matrix links requirements to scenarios.
+- Coverage matrix links requirements to stable scenario IDs, scope, and later Binding status.
 - Unclear areas are marked instead of silently guessed.
-
+- The output remains a design artifact and contains no case, dataset, URL, JSONPath, or generic execution-step protocol.

@@ -1,78 +1,88 @@
-"""Resolve external input/output artifact paths from real.yaml."""
+"""Resolve all runtime paths from the explicit external workspace config."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from bdd_framework.env_loader import load_env
-from bdd_framework.paths import CASE_DIR, DATASET_DIR, OPENAPI_DIR, PROJECT_ROOT, QUALITY_REPORT_DIR, REPORT_DIR
+from bdd_framework.workspace_config import load_workspace_config
 
 
 def artifact_config() -> dict[str, Any]:
-    """Return artifact path configuration from env."""
-    return load_env().get("artifact_paths", {}) or {}
+    """Return the validated raw workspace configuration."""
+    return load_workspace_config().raw
 
 
-def external_output_root() -> Path | None:
-    """Return configured external output root, if any."""
-    output = artifact_config().get("output", {}) or {}
-    root = output.get("root")
-    return Path(root).expanduser() if root else None
+def external_output_root() -> Path:
+    """Return the external generated-artifact root."""
+    return load_workspace_config().generated_root
 
 
 def clean_before_run() -> bool:
-    """Return whether pipeline should clean output before running."""
-    output = artifact_config().get("output", {}) or {}
-    return bool(output.get("clean_before_run", True))
+    """Return whether generated artifacts should be cleaned before a pipeline run."""
+    return bool(load_workspace_config().behavior("clean_before_run", True))
 
 
 def openapi_input_paths() -> list[Path]:
-    """Return configured OpenAPI input files/directories, or the project fallback."""
-    input_config = artifact_config().get("input", {}) or {}
-    configured = input_config.get("openapi")
-    if not configured:
-        return [OPENAPI_DIR]
-    values = configured if isinstance(configured, list) else [configured]
-    return [Path(value).expanduser() for value in values]
+    """Return configured external OpenAPI files or directories."""
+    return load_workspace_config().input_paths("openapi")
 
 
-def output_path(key: str, project_default: Path) -> Path:
-    """Resolve one output path by key under the configured output root."""
-    root = external_output_root()
-    if root is None:
-        return project_default
-    output = artifact_config().get("output", {}) or {}
-    relative = output.get(key)
-    if not relative:
-        return root / project_default.relative_to(PROJECT_ROOT)
-    path = Path(relative).expanduser()
-    return path if path.is_absolute() else root / path
+def raw_requirement_input_paths() -> list[Path]:
+    return load_workspace_config().input_paths("raw_requirements")
+
+
+def normalized_prd_input_paths() -> list[Path]:
+    return load_workspace_config().input_paths("normalized_prd")
+
+
+def output_clarification_dir() -> Path:
+    return load_workspace_config().generated_path("clarification", "clarification")
+
+
+def output_normalized_prd_dir() -> Path:
+    return load_workspace_config().generated_path("normalized_prd", "normalized-prd")
+
+
+def output_design_feature_dir() -> Path:
+    return load_workspace_config().generated_path("bdd_design", "bdd-design")
+
+
+def output_binding_dir() -> Path:
+    return load_workspace_config().generated_path("bindings", "bindings")
 
 
 def output_feature_dir() -> Path:
-    return output_path("features", PROJECT_ROOT / "features" / "generated_openapi")
+    return load_workspace_config().generated_path("executable_features", "executable-features")
 
 
 def output_case_dir() -> Path:
-    return output_path("cases", CASE_DIR)
+    return load_workspace_config().generated_path("cases", "cases")
 
 
 def output_dataset_dir() -> Path:
-    return output_path("datasets", DATASET_DIR)
+    return load_workspace_config().generated_path("datasets", "datasets")
+
+
+def output_runtime_dir() -> Path:
+    return load_workspace_config().runtime_root
 
 
 def output_report_dir() -> Path:
-    return output_path("reports", REPORT_DIR)
+    return load_workspace_config().report_root
 
 
 def output_quality_report_dir() -> Path:
-    return output_report_dir() / QUALITY_REPORT_DIR.relative_to(REPORT_DIR)
+    return load_workspace_config().quality_report_dir()
 
 
 def output_allure_results_dir() -> Path:
-    return output_report_dir() / "allure-results"
+    return load_workspace_config().allure_results_dir()
 
 
 def output_allure_report_dir() -> Path:
-    return output_report_dir() / "allure-report"
+    return load_workspace_config().allure_report_dir()
+
+
+def generation_manifest_path() -> Path:
+    return load_workspace_config().generated_root / "generation-manifest.yaml"

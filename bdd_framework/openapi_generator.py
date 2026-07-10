@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from bdd_framework.artifact_config import output_case_dir, output_dataset_dir, output_feature_dir
+from bdd_framework.generation_manifest import record_generated
 from bdd_framework.openapi_index import OpenApiOperation, build_operation_index
 from bdd_framework.openapi_naming import build_operation_key_map, field_key, operation_identity
 from bdd_framework.yaml_utils import dump_yaml
@@ -14,7 +15,7 @@ from bdd_framework.yaml_utils import dump_yaml
 class GeneratedArtifacts:
     """Paths generated for an OpenAPI operation."""
 
-    feature_path: Path
+    feature_path: Path | None
     case_path: Path
     dataset_path: Path
     case_id: str
@@ -26,8 +27,14 @@ def generate_from_openapi(
     feature_dir: Path | None = None,
     case_dir: Path | None = None,
     dataset_dir: Path | None = None,
+    include_features: bool = False,
 ) -> list[GeneratedArtifacts]:
-    """Generate feature, case, and dataset files for OpenAPI operations."""
+    """Generate execution assets for OpenAPI operations.
+
+    Business pipelines set ``include_features=False`` because executable
+    Features must be compiled from confirmed scenario bindings, not directly
+    from every operation in the API specification.
+    """
     feature_dir = feature_dir or output_feature_dir()
     case_dir = case_dir or output_case_dir()
     dataset_dir = dataset_dir or output_dataset_dir()
@@ -38,7 +45,16 @@ def generate_from_openapi(
         if operation_id and operation.operation_id != operation_id:
             continue
         operation_key = operation_keys[operation_identity(operation)]
-        artifacts.append(_generate_operation(operation, operation_key, feature_dir, case_dir, dataset_dir))
+        artifacts.append(
+            _generate_operation(
+                operation,
+                operation_key,
+                feature_dir,
+                case_dir,
+                dataset_dir,
+                include_features=include_features,
+            )
+        )
     return artifacts
 
 
@@ -48,21 +64,25 @@ def _generate_operation(
     feature_dir: Path,
     case_dir: Path,
     dataset_dir: Path,
+    include_features: bool,
 ) -> GeneratedArtifacts:
     case_id = f"api.{operation_key}"
     case_path = case_dir / f"api_{operation_key}_cases.yaml"
     dataset_path = dataset_dir / f"api_{operation_key}_datasets.yaml"
-    feature_path = feature_dir / f"{operation_key}.feature"
+    feature_path = feature_dir / f"{operation_key}.feature" if include_features else None
 
     datasets = _generate_datasets(operation, operation_key)
     dataset_ids = list(datasets.keys())
     case = _generate_case(operation, case_id, operation_key)
-    feature = _generate_feature(operation, case_id, operation_key, datasets)
 
     dump_yaml(case_path, {"cases": {case_id: case}})
     dump_yaml(dataset_path, {"datasets": datasets})
-    feature_path.parent.mkdir(parents=True, exist_ok=True)
-    feature_path.write_text(feature, encoding="utf-8")
+    generated_paths = [case_path, dataset_path]
+    if feature_path is not None:
+        feature_path.parent.mkdir(parents=True, exist_ok=True)
+        feature_path.write_text(_generate_feature(operation, case_id, operation_key, datasets), encoding="utf-8")
+        generated_paths.insert(0, feature_path)
+    record_generated(generated_paths, "openapi_execution_artifact")
 
     return GeneratedArtifacts(feature_path, case_path, dataset_path, case_id, dataset_ids)
 
@@ -96,15 +116,9 @@ def _generate_case(operation: OpenApiOperation, case_id: str, operation_key: str
             "method": operation.method,
             "path": operation.path,
             "source": operation.openapi_file,
-        },
-        "request": request,
-        "assert": {
-            "status_code": "{{ expected_status_code }}",
-        },
-        "schema_assert": {
-            "status_code": "{{ expected_status_code }}",
             "response_schema": operation.response_schema,
         },
+        "request": request,
     }
 
     return case

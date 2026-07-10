@@ -56,6 +56,11 @@ archive/legacy_pytest_framework_*/Config/config_db.yml
 *.swp
 .DS_Store
 
+# 本地 AI-BDD 配置覆盖（真实配置应存放在仓库外）
+config/local/
+*.local.yaml
+*.local.yml
+
 # 接口关联参数文件（可能包含token等敏感信息）
 InputData/case_params/*.yml
 archive/legacy_pytest_framework_*/InputData/case_params/*.yml

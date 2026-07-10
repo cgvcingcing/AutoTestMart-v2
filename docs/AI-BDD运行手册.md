@@ -1,534 +1,310 @@
 # AI-BDD 运行手册
 
-## 1. 当前主线状态
+## 1. 当前运行模型
 
-当前项目已经具备第一版 AI-BDD 接口自动化闭环：
+项目当前只覆盖接口自动化阶段，采用“设计与执行分层、正式资产全部外置”的运行模型：
 
 ```text
-BDD feature
-  -> 通用 behave step
-  -> 接口用例 YAML
-  -> 数据集 YAML
-  -> 真实 HTTP 执行
-  -> JSONPath 提取
-  -> 状态码/字段断言
-  -> OpenAPI operation 匹配
-  -> 质量覆盖报告
-  -> Allure 报告
+外置需求 / 范式 PRD / OpenAPI / 环境配置 / 数据源
+  → 设计态业务 Gherkin
+  → automation_scope 分类
+  → OpenAPI operation 候选
+  → 人工评审 Scenario Binding
+  → confirmed Binding
+  → case + dataset + 执行态 Feature
+  → Behave 参数化 HTTP 执行
+  → Allure + 质量覆盖报告
 ```
 
-当前主线定位为接口自动化执行框架。业务输入和运行输出建议外置，项目内只保留框架、解析、生成、执行和报告能力。
-
-外置输入：
-
-- OpenAPI 文档：由 `test_data/env/real.yaml` 的 `artifact_paths.input.openapi` 配置
-- 外置数据源：由 `test_data/env/real.yaml` 的 `data_sources` 配置
-
-外置输出：
-
-- feature/case/dataset/reports：由 `test_data/env/real.yaml` 的 `artifact_paths.output.root` 统一配置
+设计态 Gherkin 不直接写接口 URL、case_id、dataset_id、JSONPath 或通用执行步骤。执行态 Feature 是编译产物，不应手工维护。
 
 ## 2. 环境准备
 
-项目已创建本地虚拟环境：
-
 ```bash
-venv/
+python3 -m venv venv
+venv/bin/pip install -r requirements-bdd.txt
 ```
 
-依赖清单：
+可选安装 Allure CLI。未安装时仍会生成 Allure results，只跳过 HTML 生成。
 
-```bash
-requirements-bdd.txt
+## 3. 建立外置工作区
+
+建议目录：
+
+```text
+/external-workspace/
+├── ai-bdd.yaml
+├── inputs/
+│   ├── requirements/raw/
+│   ├── requirements/normalized/
+│   ├── bdd-design/
+│   ├── openapi/
+│   └── data/
+├── generated/
+│   ├── clarification/
+│   ├── normalized-prd/
+│   ├── bdd-design/
+│   ├── bindings/
+│   ├── executable-features/
+│   ├── cases/
+│   └── datasets/
+├── runtime/
+└── reports/
 ```
 
-如需重新安装：
+输入与生成产物必须分目录。实际目录名可通过配置调整。
+
+复制脱敏示例并修改：
 
 ```bash
-venv/bin/python -m pip install -r requirements-bdd.txt
+cp config/examples/ai-bdd-workspace.example.yaml /external-workspace/ai-bdd.yaml
 ```
 
-## 3. 一键运行
+正式配置必须在仓库外。仓库内只版本控制：
 
-```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py
-```
+- `config/examples/ai-bdd-workspace.example.yaml`：脱敏结构示例。
+- `config/schema/ai-bdd-workspace.schema.json`：配置校验 Schema。
 
-该命令会依次执行：
-
-1. 读取 `real.yaml` 中配置的外置 OpenAPI 和外置数据源。
-2. 按 `artifact_paths.output.root` 清理并创建外置输出目录。
-3. 根据 OpenAPI schema 生成参数化数据集。
-4. 从 OpenAPI 自动生成 feature/case/dataset 到外置输出目录。
-5. 按 `dataset_templates` 同步 feature Examples。
-6. 执行 behave 接口自动化。
-7. 输出 Allure 结果、质量覆盖报告和统一质量报告。
-8. 如果本机安装了 Allure CLI，生成 Allure HTML 报告。
-
-示例配置：
+## 4. 外置配置契约
 
 ```yaml
-env:
-  artifact_paths:
-    input:
-      openapi:
-        - "/Users/gongcong/Downloads/complete-reward-api.openapi.json"
-    output:
-      root: "/Users/gongcong/Downloads/autotestmart-output"
-      clean_before_run: true
-      features: "features/generated_openapi"
-      cases: "test_data/cases"
-      datasets: "test_data/datasets"
-      reports: "reports"
-```
-
-输出目录示例：
-
-```text
-/Users/gongcong/Downloads/autotestmart-output/
-  features/generated_openapi/
-  test_data/cases/
-  test_data/datasets/
-  reports/allure-results/
-  reports/allure-report/
-  reports/quality_coverage/
-```
-
-如需保留上次输出，不清理外置输出目录：
-
-```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py --no-clean
-```
-
-### 3.1 清理本地运行产物
-
-正式跑新需求前，如需清理上一次 AI-BDD 生成产物：
-
-```bash
-venv/bin/python scripts/clean_ai_bdd_artifacts.py
-```
-
-如需先预览清理范围：
-
-```bash
-venv/bin/python scripts/clean_ai_bdd_artifacts.py --dry-run
-```
-
-如果 `real.yaml` 配置了 `artifact_paths.output.root`，该脚本会清理该外置输出目录。
-
-如果没有配置外置输出目录，该脚本会清理项目内 Allure 结果、质量报告、Python 缓存，以及 OpenAPI/generated feature/test_data 下生成的接口自动化资产。因此它的职责是“清理 AI-BDD 生成产物”，不是只清理 runtime outputs。
-
-旧命名兼容入口仍保留：
-
-```bash
-venv/bin/python scripts/clean_runtime_outputs.py --dry-run
-```
-
-保留：
-
-- `test_data/env/real.yaml`
-- `test_data/env/real.example.yaml`
-- `test_data/README.md`
-- 各目录 `.gitkeep`
-- `features/steps/` 和 `features/environment.py`
-- `api_specs/README.md`
-
-## 4. 分步运行
-
-### 4.1 生成 OpenAPI 数据集
-
-```bash
-venv/bin/python scripts/generate_openapi_datasets.py
-```
-
-输出位置由 `test_data/env/real.yaml` 的 `artifact_paths.output.datasets` 决定；未配置外置输出时回退到：
-
-```text
-test_data/datasets/api_generated_datasets.yaml
-```
-
-### 4.2 执行 behave
-
-执行 AI/人工生成的 feature：
-
-```bash
-venv/bin/behave features/generated -f pretty
-```
-
-执行 OpenAPI 自动生成的 feature（项目内 fallback 模式）：
-
-```bash
-venv/bin/behave features/generated_openapi -f pretty
-```
-
-如果配置了外置输出目录，推荐使用一键脚本执行；它会自动把 `features/environment.py` 和通用 steps 复制到外置 feature 根目录，并执行外置 feature。
-
-### 4.3 执行 behave 并生成 Allure 结果
-
-```bash
-venv/bin/behave features/generated features/generated_openapi \
-  -f allure_behave.formatter:AllureFormatter \
-  -o reports/allure-results \
-  -f pretty
-```
-
-### 4.4 生成质量覆盖报告
-
-```bash
-venv/bin/python scripts/generate_quality_report.py
-```
-
-输出：
-
-```text
-reports/quality_coverage/coverage_summary.md
-reports/quality_coverage/scenario_api_trace_matrix.csv
-reports/quality_coverage/matcher_debug_matrix.csv
-reports/quality_coverage/human_execution_report.md
-reports/quality_coverage/failed_cases.md
-```
-
-### 4.5 生成 Allure HTML 报告
-
-如果本机有 Allure CLI：
-
-```bash
-allure generate reports/allure-results -o reports/allure-report --clean
-```
-
-## 5. 当前通用步骤
-
-当前 AI 生成 `.feature` 时允许使用：
-
-```gherkin
-当 执行接口用例 "<case_id>"
-当 使用数据集 "<dataset_id>" 执行接口用例 "<case_id>"
-那么 响应状态码应为 <status_code>
-并且 保存响应字段 "<jsonpath>" 为 "<param_name>"
-并且 保存首个非空响应字段 "<jsonpath>" 为 "<param_name>"，否则提示 "<empty_message>"
-并且 响应字段 "<jsonpath>" 应等于 "<expected_value>"
-并且 响应体应符合 OpenAPI schema
-```
-
-详细规则见：
-
-```text
-docs/AI-BDD通用步骤协议.md
-```
-
-## 6. 如何接入真实业务
-
-### 6.1 放入真实 OpenAPI
-
-把真实 OpenAPI 文档放到：
-
-```text
-api_specs/openapi/
-```
-
-要求：
-
-- 尽量有 `operationId`
-- 尽量有 `tags`
-- 尽量有 `summary`
-- 尽量有 requestBody schema
-- 尽量有 responses schema
-- 鉴权写在 securitySchemes 中
-
-### 6.2 放入或生成 feature
-
-AI 生成的 feature 放到：
-
-```text
-features/generated/
-```
-
-必须使用通用步骤协议中的步骤。
-
-如果只想先验证 OpenAPI 自身能力，可以不手写 feature，直接运行：
-
-```bash
-venv/bin/python scripts/generate_openapi_artifacts.py
-```
-
-该命令会基于 `real.yaml.artifact_paths.input.openapi` 配置的 OpenAPI 自动生成产物；未配置外置输入时回退读取 `api_specs/openapi/`。输出目录由 `real.yaml.artifact_paths.output` 决定，未配置外置输出时回退到：
-
-```text
-features/generated_openapi/
-test_data/cases/api_*_cases.yaml
-test_data/datasets/api_*_datasets.yaml
-```
-
-### 6.3 新增或调整接口用例
-
-在 `test_data/cases/` 增加 YAML，或使用 OpenAPI 自动生成的 `api_*_cases.yaml` 后再按真实业务调整：
-
-```yaml
-cases:
-  user.login_success:
-    request:
-      method: POST
-      url: "{{ base_url }}/api/login"
-      headers:
-        Content-Type: application/json
-      json:
-        username: "{{ username }}"
-        password: "{{ password }}"
-    assert:
-      status_code: 200
-```
-
-接口用例统一走真实 HTTP 请求。`base_url` 和通用鉴权头统一放在 `test_data/env/real.yaml`，case 中的 headers 会与环境 headers 合并，case headers 优先。
-
-注意：当前 case YAML 中的 `extract` 字段不会被执行器自动处理。响应字段提取应使用通用 Gherkin 步骤：
-
-```gherkin
-并且 保存响应字段 "$..access_token" 为 "access_token"
-```
-
-### 6.4 新增或调整数据集
-
-在 `test_data/datasets/` 增加 YAML，或使用 OpenAPI 自动生成的 `api_*_datasets.yaml` 后再按真实业务调整：
-
-```yaml
-datasets:
-  user.login_success:
-    username: "测试账号"
-    password: "测试密码"
-```
-
-也可以在 `test_data/env/real.yaml` 中配置外置数据源：
-
-```yaml
-env:
-  base_url: "http://真实测试环境"
+version: "1.0"
+
+workspace:
+  input_root: /external-workspace/inputs
+  generated_root: /external-workspace/generated
+  runtime_root: /external-workspace/runtime
+  report_root: /external-workspace/reports
+
+inputs:
+  raw_requirements:
+    - requirements/raw
+  normalized_prd:
+    - requirements/normalized
+  openapi:
+    - openapi
+
+outputs:
+  clarification: clarification
+  normalized_prd: normalized-prd
+  bdd_design: bdd-design
+  bindings: bindings
+  executable_features: executable-features
+  cases: cases
+  datasets: datasets
+  quality_reports: quality-coverage
+  allure_results: allure-results
+  allure_report: allure-report
+
+environment:
+  base_url: https://test.example.com
   headers:
-    Authorization: ""
-  data_sources:
-    - name: product_entities
-      type: yaml
-      path: "/path/to/product_entities.yaml"
+    Authorization: Bearer ${TEST_TOKEN}
+
+data_sources: []
+dataset_templates: {}
+
+behavior:
+  clean_before_run: true
+  allow_project_fallback: false
+  fail_on_missing_input: true
+  fail_on_invalid_openapi: true
+  fail_on_unresolved_binding: true
 ```
 
-外置数据源支持直接 datasets：
+配置中的 `${NAME}` 在加载时从进程环境变量展开；变量缺失会立即失败。所有相对路径分别基于对应 root 解析，并在任何读写前进行越界检查。input/generated/runtime/report 四个 root 不得相同或互相嵌套；正式配置文件本身也必须位于仓库外。
 
-```yaml
-datasets:
-  product.detail.normal:
-    productCode: 1555
-    needTotal: true
-    expected_status_code: 200
+选择配置的方式：
+
+```bash
+venv/bin/python scripts/run_ai_bdd_pipeline.py --config /external-workspace/ai-bdd.yaml
 ```
 
-也支持业务实体和映射：
+或：
 
-```yaml
-entities:
-  products:
-    normal:
-      product_code: 1555
-      need_total: true
-
-datasets:
-  product.detail.normal:
-    entity: products.normal
-    expected_status_code: 200
-    values:
-      needTotal: true
-
-operation_mappings:
-  findProductUsingGET__svc_products_productCode:
-    productCode: entity.product_code
-    needTotal: values.needTotal
-    expected_status_code: expected_status_code
+```bash
+export AI_BDD_CONFIG=/external-workspace/ai-bdd.yaml
+venv/bin/python scripts/run_ai_bdd_pipeline.py
 ```
 
-当前外置数据源支持 `yaml`、`yaml_dir`、`json`、`json_dir`、`json_sql_export`、`csv`、`csv_dir`、`excel`、`excel_dir`。数据库查询型数据源规划在第三阶段。
+不得同时使用 `--config` 和 `--project-fixtures`。`--project-fixtures` 只用于框架自动化测试，不是正式业务 fallback。
 
-OpenAPI 自动生成的 `Scenario Outline Examples` 当前使用以下通用字段：
+## 5. 生成上游设计资产
+
+模板化上游脚本只读取外置 `inputs.raw_requirements` 中的 `.md` / `.txt`：
+
+```bash
+venv/bin/python scripts/run_ai_artifact_pipeline.py --config /external-workspace/ai-bdd.yaml
+```
+
+也可指定输入根目录内的单一文件：
+
+```bash
+venv/bin/python scripts/run_ai_artifact_pipeline.py \
+  /external-workspace/inputs/requirements/raw/search.md \
+  --config /external-workspace/ai-bdd.yaml
+```
+
+图片等原始材料需先由 AI/OCR 归一化为文本或 Markdown。该脚本生成 clarification、范式 PRD 草稿和带 `@SCN-DRAFT-001 @unresolved` 的设计态 Gherkin scaffold；正式业务场景应由测试用例 Skill 基于范式 PRD 细化。这些属于可人工评审资产，manifest 登记为 `cleanup: false`，默认清理不会删除。
+
+## 6. 设计态业务 Gherkin
+
+每个 Scenario 必须：
+
+- 有唯一、稳定的 `@SCN-*`。
+- 可追溯到一个或多个 `@REQ-*`。
+- 只选择一个 Scope：`@api`、`@api-indirect`、`@e2e-pending`、`@unresolved`。
+- 只描述业务前置、动作和可观察结果。
+- API 与 UI 可观测点分成不同场景。
+
+示例：
 
 ```gherkin
-| case_id | title | dataset_id | input_summary | expected_result | coverage | status_code |
+# language: zh-CN
+@design-bdd
+功能: 商品搜索
+
+  @SCN-SEARCH-001 @REQ-SEARCH-001 @api @positive
+  场景: 有匹配商品时返回可购买商品
+    假如 商品目录中存在可购买的目标商品
+    当 用户按完整商品名称搜索
+    那么 搜索结果应包含该商品的业务标识和可购买状态
+
+  @SCN-SEARCH-002 @REQ-SEARCH-001 @e2e-pending
+  场景: 搜索结果卡片展示活动角标
+    假如 目标商品参加活动
+    当 用户在页面搜索该商品
+    那么 商品卡片应展示活动角标
 ```
 
-字段含义：
+第二个场景不转换为接口断言，当前阶段状态为 `e2e_pending`。
 
-- `case_id`：接口用例 ID，用于追踪到 case YAML。
-- `title`：数据行的人类可读标题。
-- `dataset_id`：数据集 ID，用于执行时加载参数。
-- `input_summary`：关键输入数据摘要。
-- `expected_result`：执行前可知的预期结果。
-- `coverage`：质量覆盖类型，例如 positive、equivalence_empty、negative_required。
-- `status_code`：状态码断言入参。
+## 7. 生成与评审 Binding
 
-执行后产生的 `actual_result`、`assertion_result`、`failure_root_cause` 会进入 `human_execution_report.md` 和 `failed_cases.md`，不写入 Examples。
-
-CSV 数据源示例：
-
-```yaml
-env:
-  data_sources:
-    - name: product_codes
-      type: csv
-      path: "/path/to/product_codes.csv"
-      table: product_codes
-```
-
-Excel 数据源示例：
-
-```yaml
-env:
-  data_sources:
-    - name: product_codes
-      type: excel
-      path: "/path/to/product_codes.xlsx"
-      table: product_codes
-      sheet: "Sheet1"
-```
-
-CSV/Excel 第一行作为字段名，每一行作为一组参数数据；`dataset_templates.source.name` 引用 `table` 名称。
-
-对于 SQL 查询导出的 JSON，可使用统一配置直接展开参数化数据：
-
-```yaml
-env:
-  base_url: "http://真实测试环境"
-  headers:
-    Authorization: ""
-  data_sources:
-    - name: product_codes
-      type: json_sql_export
-      path: "/Users/gongcong/Downloads/091201产品数据.json"
-      table: product_codes
-  dataset_templates:
-    product.detail:
-      operation_id: findProductUsingGET__svc_products_productCode
-      dataset_prefix: product.detail
-      source:
-        name: product_codes
-        field: ProductCode
-      mapping:
-        productCode: ProductCode
-        needTotal:
-          const: true
-        expected_status_code:
-          const: 200
-      expand:
-        mode: rows
-        limit: 3
-```
-
-`limit: 3` 表示只展开前 3 条数据验证；改为 `limit: 0` 表示展开全部数据。
-
-参数化与数据源能力当前状态见 `docs/AI-BDD项目进度与任务管控表.md` 的“6D. 参数化与数据源当前状态”。
-
-如果调整了 `dataset_templates.expand.limit` 或更换了数据源，可同步 feature 的 Examples：
+一键流水线会先生成或刷新 Binding；也可单独运行：
 
 ```bash
-venv/bin/python scripts/sync_feature_examples.py <feature目录>
-```
-
-例如项目内 fallback 模式：
-
-```bash
-venv/bin/python scripts/sync_feature_examples.py features/generated_openapi
-```
-
-### 6.5 清理旧运行产物
-
-正式执行新业务前建议运行：
-
-```bash
-venv/bin/python scripts/clean_ai_bdd_artifacts.py
-```
-
-该命令会保留 `test_data/env/real.yaml`、`test_data/env/real.example.yaml`、README 和 `.gitkeep`。
-
-配置了 `artifact_paths.output.root` 时，会清理外置输出目录。未配置外置输出目录时，会清理项目内 `test_data/cases`、`test_data/datasets`、`test_data/external_sources`、`features/generated*`、`api_specs/openapi` 下的生成文件，以及报告和缓存。
-
-执行前可先预览：
-
-```bash
-venv/bin/python scripts/clean_ai_bdd_artifacts.py --dry-run
-```
-
-### 6.6 执行主线链路
-
-```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py
-```
-
-## 7. 当前限制
-
-- 当前主线没有内置业务示例，需先放入真实 OpenAPI、feature、case 或 dataset。
-- 真实接口执行需要真实 base_url、账号、密码、鉴权规则。
-- OpenAPI 匹配当前是规则化可审查匹配，后续可接入 AI 语义匹配增强。
-- Schemathesis 已安装，并提供 `scripts/run_schemathesis_contract.py`，真实契约测试需要真实服务 base_url。
-- 质量覆盖报告当前已合并 behave 最终场景状态；失败原因聚合已输出到 `failed_cases.md`，blocked/skipped 的细分原因仍可继续增强。
-
-## 7.1 OpenAPI 自动生成
-
-生成所有 OpenAPI operation 的可执行产物：
-
-```bash
+AI_BDD_CONFIG=/external-workspace/ai-bdd.yaml \
 venv/bin/python scripts/generate_openapi_artifacts.py
+
+AI_BDD_CONFIG=/external-workspace/ai-bdd.yaml \
+venv/bin/python scripts/generate_scenario_bindings.py
 ```
 
-只生成某一个 operation：
+首次生成的 API Binding 只能是 `candidate` 或 `blocked`，不会自动变成 `confirmed`。人工评审时需要：
+
+1. 核对 `operation_candidates` 的 method、path、operationId 和匹配理由。
+2. 在 `operations` 中按真实业务顺序填写 case、dataset、extracts、assertions。
+3. 将 `binding_status` 改为 `confirmed`。
+4. 填写 `review.confirmed_by`、`confirmed_at` 和必要说明。
+
+示例：
+
+```yaml
+binding_status: confirmed
+automation_scope: api_indirect
+operations:
+  - sequence: 1
+    operation_id: createSearchSession
+    case_id: api.create_search_session
+    dataset_id: api.create_search_session.positive
+    extracts:
+      - jsonpath: $.sessionId
+        parameter: session_id
+    assertions:
+      - type: status_code
+        expected: 200
+      - type: schema
+  - sequence: 2
+    operation_id: getSearchResults
+    case_id: api.get_search_results
+    dataset_id: api.get_search_results.positive
+    assertions:
+      - type: status_code
+        expected: 200
+      - type: jsonpath_equals
+        jsonpath: $.items[0].available
+        expected: true
+review:
+  confirmed_by: tester
+  confirmed_at: 2026-07-10
+  notes: 已核对接口文档与测试环境
+```
+
+重新生成候选时，同一 `scenario_id` 的 confirmed operations、examples、review 和 unresolved 会被保留。Binding 登记为 `cleanup: false`，例行清理不会删除人工决策。
+
+## 8. 编译与执行
+
+完整命令：
 
 ```bash
-venv/bin/python scripts/generate_openapi_artifacts.py \
-  --operation-id findFlashSaleSessionUsingGET__api_flash-sale_v2_session
+venv/bin/python scripts/run_ai_bdd_pipeline.py --config /external-workspace/ai-bdd.yaml
 ```
 
-输出位置由 `test_data/env/real.yaml` 的 `artifact_paths.output` 决定；未配置外置输出时回退到：
+流程顺序：
 
-```text
-features/generated_openapi/
-test_data/cases/api_*_cases.yaml
-test_data/datasets/api_*_datasets.yaml
-```
+1. 校验外置配置与必需输入。
+2. 按 manifest 清理允许清理的历史产物。
+3. 校验 OpenAPI，生成 case/dataset，不按 operation 直接生成正式执行 Feature。
+4. 生成或刷新 Binding。
+5. 只编译 confirmed 的 API/API-indirect Binding。
+6. 将 Behave 通用支持复制到外置执行目录。
+7. 执行 Behave dry-run，确保没有 undefined steps。
+8. 执行真实 HTTP 测试并生成 Allure results。
+9. 生成权威质量报告和统一报告。
+10. 本机有 Allure CLI 时生成 HTML。
 
-## 7.2 真实环境执行入口
+严格模式下，API 场景的 `candidate`、`blocked`、`unresolved` 会阻断编译；`e2e_pending` 会跳过但不阻断接口执行。
 
-复制并修改：
-
-```text
-test_data/env/real.example.yaml
-```
-
-真实环境配置统一放在：
-
-```text
-test_data/env/real.yaml
-```
-
-执行：
-
-```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py
-```
-
-如需手动执行项目内 fallback feature，可使用：
-
-```bash
-venv/bin/behave features/generated_openapi -f pretty
-```
-
-## 8. Schemathesis 契约测试
-
-真实服务可访问时运行：
+## 9. Schemathesis 契约测试
 
 ```bash
 venv/bin/python scripts/run_schemathesis_contract.py \
-  api_specs/openapi/<your-service>.openapi.yaml \
-  --base-url http://真实测试环境
+  --config /external-workspace/ai-bdd.yaml
 ```
 
-如果你的 OpenAPI 是 JSON 文件，也可以传入：
+脚本调用 Schemathesis 4.x 时使用 `--url`，输出 NDJSON 和 `summary.yaml`，并保留非零退出码；包装脚本仍提供 base URL 临时覆盖选项。
+
+## 10. 清理策略
 
 ```bash
-venv/bin/python scripts/run_schemathesis_contract.py \
-  api_specs/openapi/<your-service>.openapi.json \
-  --base-url http://真实测试环境
+venv/bin/python scripts/clean_ai_bdd_artifacts.py \
+  --config /external-workspace/ai-bdd.yaml
 ```
+
+清理只处理 `generation-manifest.yaml` 中登记、位于 generated/runtime/report root 且 `cleanup: true` 的条目。它不会扫描并删除未知文件，也不会删除 confirmed Binding；清理后 manifest 会继续保留所有 `cleanup: false` 的审计记录。
+
+流水线参数 `--no-clean` 可跳过本轮清理。
+
+## 11. 报告与状态口径
+
+主要报告：
+
+- `requirement_execution_trace_matrix.csv`：权威追踪链。
+- `binding_candidate_debug_matrix.csv`：候选调试信息，不代表真实覆盖。
+- `coverage_summary.md`：设计、Binding、执行覆盖概览。
+- `human_execution_report.md`：人类可读执行明细。
+- `failed_cases.md`：失败根因聚合。
+- `unified_quality_report.md`：统一总览。
+
+权威链路为：
+
+```text
+Requirement → Design Scenario → automation_scope → binding_status
+→ confirmed Operations → case/dataset → Execution
+```
+
+`e2e_pending` 独立统计，不计 passed、failed 或 API not_run。
+
+## 12. 常见故障
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| 未指定外置配置 | 未传 `--config` 且未设置 `AI_BDD_CONFIG` | 明确选择外置配置 |
+| 配置引用变量缺失 | `${ENV}` 未设置 | 设置环境变量后重试 |
+| OpenAPI 校验失败 | 文档结构或引用无效 | 修复 OpenAPI，不绕过校验 |
+| 未发现设计态 Gherkin | `outputs.bdd_design` 目录为空 | 先生成或放入设计态 Feature |
+| candidate 阻断编译 | Binding 尚未人工确认 | 核对 operations 后改为 confirmed |
+| API/UI 混合场景 blocked | 单场景同时含接口和页面断言 | 拆成两个稳定场景 ID |
+| schema 断言失败 | 响应与 OpenAPI response schema 不一致 | 判断实现缺陷或文档漂移 |
+| 无 Allure HTML | 未安装 Allure CLI | 使用 results 或安装 CLI 后生成 |

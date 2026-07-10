@@ -111,3 +111,13 @@ Generate:
 7. If defects are likely despite no explicit rule, add error guessing.
 8. Do not generate a method just because it is common; tie it to requirement evidence.
 
+## Observability and Automation Scope
+
+Method selection defines which business risks to test; it does not bind a scenario to an API operation. After cases are designed, classify each scenario independently:
+
+- `@api` for a result directly observable in one API response.
+- `@api-indirect` for a result that needs an API sequence or follow-up query.
+- `@e2e-pending` for a UI/device-only result that the current API stage cannot prove.
+- `@unresolved` when the observability boundary or expected result is still unclear.
+
+If one business flow contains both API and UI expectations, split it into separate scenarios before assigning scope. Keep all case IDs, datasets, URLs, operation IDs, JSONPath assertions, and generic execution steps out of the design output; those belong to the downstream reviewed Binding and compilation stages.

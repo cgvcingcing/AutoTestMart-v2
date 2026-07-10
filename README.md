@@ -1,53 +1,65 @@
 # AutoTestMart-v2
 
-本项目当前主线是 AI 驱动的 BDD 接口自动化项目，目标链路是：
+AutoTestMart-v2 当前主线是“设计态业务 BDD + 可审查接口 Binding + 编译式执行”的 AI 驱动接口自动化框架。
 
 ```text
-需求材料
-  -> AI 澄清需求
-  -> AI 转范式 PRD
-  -> AI 生成可执行 BDD feature
-  -> 框架读取 OpenAPI 匹配接口
-  -> 根据 BDD 场景、OpenAPI schema、数据源生成参数化测试数据
-  -> behave 执行
-  -> Allure 报告和质量覆盖报告
+外置输入 + 外置配置
+  → 范式 PRD
+  → 测试用例 Skill 生成设计态业务 Gherkin
+  → 场景可观测性分类
+  → 匹配 OpenAPI 接口集
+  → 生成人工可审查 Binding
+  → 生成 case / dataset / JSONPath 断言协议
+  → 编译 Behave 通用步骤 Feature
+  → 参数化 HTTP 执行
+  → Allure + 质量覆盖报告
 ```
 
-## 主线目录
+核心边界：
+
+- 设计态业务 Gherkin 是唯一测试设计事实源。
+- 执行态 Feature 是根据 `confirmed` Binding 重新生成的编译产物。
+- UI-only 场景保留为 `e2e_pending`，当前阶段不转换为接口断言，也不计 passed/failed。
+- 正式运行只接受 `--config` 或 `AI_BDD_CONFIG` 指向的外置配置；仓库业务资产 fallback 默认禁止。
+- 仓库只保留脱敏配置示例、JSON Schema、框架测试 fixture 和实现代码，不保存真实环境配置或真实业务输入。
+
+## 目录职责
 
 | 目录/文件 | 作用 |
 | --- | --- |
-| `bdd_framework/` | BDD/OpenAPI 接口自动化通用执行能力 |
-| `features/` | behave feature 与通用步骤 |
-| `api_specs/openapi/` | OpenAPI 文档 |
-| `test_data/` | 接口用例、参数化数据、运行参数 |
-| `docs_prd/` | 原始需求、澄清问题、范式 PRD |
-| `scripts/` | 生成、执行、报告脚本 |
-| `reports/quality_coverage/` | 质量覆盖报告 |
-| `testcase-bdd-sdd-skill/` | BDD 用例生成方法论 |
-| `requirements-bdd.txt` | AI-BDD 主线依赖 |
+| `bdd_framework/` | 外置工作区、场景分类、Binding、编译、执行和报告能力 |
+| `features/` | Behave 通用执行步骤与框架支持；不是正式业务设计输入目录 |
+| `scripts/` | 资产生成、Binding、编译、执行、契约测试和报告入口 |
+| `config/schema/` | 外置工作区配置 JSON Schema |
+| `config/examples/` | 可入库的脱敏配置示例 |
+| `tests/fixtures/` | 仅供 `--project-fixtures` 使用的仓库内框架测试资产 |
+| `testcase-bdd-sdd-skill/` | 设计态业务 Gherkin 的测试设计方法与输出契约 |
+| `docs/` | 运行、协议、进度和路线图 |
 
-## 一键运行
+仓库中的 `api_specs/`、`test_data/`、`docs_prd/`、`reports/` 可保留历史资产或说明，但不再作为正式运行的隐式输入/输出 fallback。
 
-```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py
-```
-
-该命令会生成 OpenAPI 参数化数据、生成 OpenAPI BDD 产物、执行 behave，并输出质量覆盖报告。若本机安装 Allure CLI，也会生成 Allure HTML 报告。
-
-运行前如需清理本地或外置 AI-BDD 生成产物：
+## 快速开始
 
 ```bash
-venv/bin/python scripts/clean_ai_bdd_artifacts.py
+venv/bin/pip install -r requirements-bdd.txt
+cp config/examples/ai-bdd-workspace.example.yaml /path/to/external-workspace/ai-bdd.yaml
+export TEST_TOKEN='replace-me'
+venv/bin/python scripts/run_ai_bdd_pipeline.py --config /path/to/external-workspace/ai-bdd.yaml
 ```
 
-预览将清理哪些文件：
+首次生成 Binding 时，API 场景通常为 `candidate`。人工核对并将正确映射改为 `confirmed` 后再次运行；严格模式不会把机器候选静默当成已确认映射。
+
+生成上游设计资产：
 
 ```bash
-venv/bin/python scripts/clean_ai_bdd_artifacts.py --dry-run
+venv/bin/python scripts/run_ai_artifact_pipeline.py --config /path/to/external-workspace/ai-bdd.yaml
 ```
 
-`scripts/clean_runtime_outputs.py` 作为旧命名兼容入口保留，实际会转调新的清理脚本。
+运行仓库 fixture 仅用于框架测试：
+
+```bash
+venv/bin/python scripts/run_ai_bdd_pipeline.py --project-fixtures
+```
 
 ## 重要文档
 

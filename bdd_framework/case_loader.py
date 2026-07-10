@@ -6,7 +6,6 @@ from typing import Any
 from bdd_framework.artifact_config import output_case_dir, output_dataset_dir
 from bdd_framework.data_resolver import expand_dataset_template_ids, resolve_external_dataset
 from bdd_framework.data_sources import load_external_data
-from bdd_framework.paths import CASE_DIR, DATASET_DIR
 from bdd_framework.yaml_utils import load_yaml
 
 
@@ -32,27 +31,14 @@ def _load_collection(directory: Path, root_key: str) -> dict[str, Any]:
     return collection
 
 
-def _candidate_dirs(primary: Path, fallback: Path) -> list[Path]:
-    dirs = [primary]
-    if primary != fallback:
-        dirs.append(fallback)
-    return dirs
-
-
 def load_cases() -> dict[str, Any]:
     """Load all API case definitions."""
-    collection: dict[str, Any] = {}
-    for directory in _candidate_dirs(output_case_dir(), CASE_DIR):
-        collection.update(_load_collection(directory, "cases"))
-    return collection
+    return _load_collection(output_case_dir(), "cases")
 
 
 def load_datasets() -> dict[str, Any]:
     """Load all API datasets."""
-    collection: dict[str, Any] = {}
-    for directory in _candidate_dirs(output_dataset_dir(), DATASET_DIR):
-        collection.update(_load_collection(directory, "datasets"))
-    return collection
+    return _load_collection(output_dataset_dir(), "datasets")
 
 
 def get_case(case_id: str) -> dict[str, Any]:
@@ -65,9 +51,8 @@ def get_case(case_id: str) -> dict[str, Any]:
 
 def find_case(case_id: str) -> tuple[dict[str, Any], Path]:
     """Get a case definition and source path by id."""
-    for directory in _candidate_dirs(output_case_dir(), CASE_DIR):
-        if not directory.exists():
-            continue
+    directory = output_case_dir()
+    if directory.exists():
         for path in sorted(directory.glob("*.y*ml")):
             data = load_yaml(path)
             cases = data.get("cases", {})

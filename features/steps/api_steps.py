@@ -76,9 +76,9 @@ def step_assert_response_schema(context):
     if response is None:
         raise AssertionError("尚未执行接口用例，无法校验响应 schema")
     case, _ = find_case(context.ai_bdd["last_case_id"])
-    schema_assert = case.get("schema_assert", {})
-    schema = schema_assert.get("response_schema", {})
-    openapi_source = case.get("openapi", {}).get("source")
+    openapi = case.get("openapi", {})
+    schema = openapi.get("response_schema", {})
+    openapi_source = openapi.get("source")
     if not openapi_source:
         raise AssertionError("接口用例缺少 openapi.source，无法解析 schema 引用")
     spec = load_yaml(__import__("pathlib").Path(openapi_source))

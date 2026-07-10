@@ -1,213 +1,221 @@
-# AI-BDD 通用步骤协议
+# AI-BDD 通用步骤与 Binding 编译协议
 
-## 1. 协议目标
+## 1. 协议边界
 
-该协议用于约束 AI 生成 BDD/Gherkin 用例时可使用的步骤模板。
+本协议只约束接口自动化执行层，不约束测试用例 Skill 的业务表达。
 
-目标：
-
-- `.feature` 文件可直接进入 behave 执行链路。
-- 新增业务场景时不新增专用 Python step。
-- AI 只生成固定模板步骤、case_id、dataset_id、断言和提取规则。
-- 业务差异放在接口用例 YAML、数据集、OpenAPI 映射中表达。
-
-## 2. AI 生成 feature 的硬性规则
-
-AI 生成 `.feature` 时必须遵守：
-
-- 必须使用 `# language: zh-CN`。
-- 必须使用中文 Gherkin 关键字：`功能`、`场景`、`场景大纲`、`例子`、`当`、`那么`、`并且`。
-- 必须带可追踪标签，例如 `@REQ-xxx`、`@positive`、`@negative`、`@boundary`。
-- 接口执行必须引用 `case_id`，不能把 URL、header、body 直接写在 feature 里。
-- 参数化优先使用 `场景大纲 + 例子`，复杂数据放到 `test_data/datasets/`。
-- 不允许 AI 创造未登记的新步骤。
-- 不确定的需求、接口或断言必须标记为待确认，不能静默猜测。
-
-## 3. 当前已登记通用步骤
-
-### 3.1 执行接口用例
-
-```gherkin
-当 执行接口用例 "auth.login_success"
+```text
+设计态业务 Gherkin
+  ↓ 场景分类与人工确认 Binding
+Binding：operation sequence + case/dataset + extracts + assertions
+  ↓ 编译
+执行态 Feature：Behave 通用步骤
 ```
 
-用途：
+设计态场景是测试设计事实源；执行态 Feature 是可重新生成的技术产物。不得要求业务测试设计者在设计态 Gherkin 中直接写通用执行步骤。
 
-- 读取 `test_data/cases/` 中对应 `case_id` 的接口用例。
-- 渲染变量。
-- 发送请求。
-- 保存响应到上下文。
+## 2. Scope 协议
 
-当前状态：
+| 设计标签 | 内部值 | 含义 | 接口编译行为 |
+| --- | --- | --- | --- |
+| `@api` | `api` | 单个接口响应可直接观察业务结果 | confirmed 后编译 |
+| `@api-indirect` | `api_indirect` | 需多接口顺序或后续查询观察 | confirmed 后编译 |
+| `@e2e-pending` | `e2e_pending` | 仅 UI/设备端可观察 | 保留，不编译，不计接口成败 |
+| `@unresolved` | `unresolved` | 可观测边界或期望不清晰 | 阻断并要求澄清 |
 
-- 已实现并接入 behave 执行链路。
-- 由 `features/steps/api_steps.py` 调用 `bdd_framework/request_runner.py` 执行。
-- 统一走真实 HTTP 请求，环境配置从 `test_data/env/real.yaml` 读取。
+同时包含 API 与 UI 可观测点的场景属于 `unresolved`，必须拆分。当前没有“UI 断言转接口断言”协议，也不应建立这种转换。
 
-### 3.2 使用数据集执行接口用例
+## 3. Binding 状态
 
-```gherkin
-当 使用数据集 "auth.wrong_password" 执行接口用例 "auth.login_failed"
+| 状态 | 含义 | 是否可编译 |
+| --- | --- | --- |
+| `candidate` | 机器生成候选，等待人工核对 | 否 |
+| `confirmed` | 人工确认 operations、数据和断言 | 是，仅 API/API-indirect |
+| `blocked` | 缺接口、缺场景 ID、混合范围或其他阻塞 | 否 |
+| `not_applicable` | 当前接口阶段不适用，通常为 e2e_pending | 否 |
+
+候选匹配不能静默升级为 confirmed。
+
+## 4. Binding 执行字段
+
+每个 confirmed Binding 的 `operations` 是有序数组：
+
+```yaml
+operations:
+  - sequence: 1
+    operation_id: createOrder
+    case_id: api.create_order
+    dataset_id: api.create_order.positive
+    extracts:
+      - jsonpath: $.data.orderId
+        parameter: order_id
+    assertions:
+      - type: status_code
+        expected: 201
+      - type: schema
+  - sequence: 2
+    operation_id: getOrder
+    case_id: api.get_order
+    dataset_id: api.get_order.positive
+    assertions:
+      - type: jsonpath_equals
+        jsonpath: $.data.id
+        expected: "<order_id>"
 ```
 
-用途：
+字段职责：
 
-- 读取接口用例。
-- 读取数据集。
-- 合并运行期参数。
-- 渲染请求并执行。
+| 字段 | 职责 |
+| --- | --- |
+| `sequence` | 多接口执行顺序 |
+| `operation_id` | 审计和追踪使用的 OpenAPI operationId |
+| `case_id` | 执行请求模板标识 |
+| `dataset_id` | 参数化数据标识，可省略 |
+| `extracts` | 从当前响应提取运行期参数 |
+| `assertions` | 当前 operation 的显式断言 |
+| `examples` | 为 `<placeholder>` 提供场景大纲数据 |
 
-当前状态：
+case YAML 只保存请求和 OpenAPI 元数据，不保存与 Binding 并行的隐式业务断言。
 
-- 已实现并接入 behave 执行链路。
-- 支持读取 `test_data/datasets/` 中的参数化数据。
-- 支持合并运行期参数、环境参数和数据集参数，并通过 Jinja2 渲染请求。
+## 5. 支持的断言
 
-### 3.3 断言响应状态码
+### 5.1 状态码
+
+Binding：
+
+```yaml
+- type: status_code
+  expected: 200
+```
+
+编译结果：
 
 ```gherkin
 那么 响应状态码应为 200
 ```
 
-用途：
+### 5.2 JSONPath 等值
 
-- 校验上一次接口响应状态码。
+Binding：
 
-当前状态：
-
-- 已实现并接入 behave 执行链路。
-- 支持断言上一步接口执行结果中的 `status_code`。
-
-### 3.4 保存响应字段
-
-```gherkin
-并且 保存响应字段 "$..access_token" 为 "access_token"
+```yaml
+- type: jsonpath_equals
+  jsonpath: $.data.status
+  expected: success
 ```
 
-用途：
-
-- 使用 JSONPath 从响应中提取字段。
-- 保存到运行期参数。
-- 后续接口可引用。
-
-当前状态：
-
-- 已实现并接入 behave 执行链路。
-- 使用 JSONPath 从响应体提取字段，并保存到运行期参数。
-
-### 3.5 断言响应字段
+编译结果：
 
 ```gherkin
-并且 响应字段 "$..success" 应等于 "true"
+那么 响应字段 "$.data.status" 应等于 "success"
 ```
 
-用途：
+### 5.3 OpenAPI schema
 
-- 使用 JSONPath 提取字段并和预期值比较。
+Binding：
 
-当前状态：
+```yaml
+- type: schema
+```
 
-- 已实现并接入 behave 执行链路。
-- 使用 JSONPath 提取实际值，并和预期值比较。
-
-### 3.6 保存首个非空响应字段
+编译结果：
 
 ```gherkin
-并且 保存首个非空响应字段 "$..productCode" 为 "product_code"，否则提示 "测试环境缺少可用商品数据"
+那么 响应体应符合 OpenAPI schema
 ```
 
-用途：
+执行器从 case 的 `openapi.source` 和 `openapi.response_schema` 读取 schema。当前递归校验支持本地 `$ref`、`allOf`、object 的 required/properties、array items，以及 string/integer/number/boolean 基础类型；其他 OpenAPI/JSON Schema 关键字尚不保证被执行层校验，完整契约风险由 Schemathesis 补充发现。
 
-- 用于真实环境前置数据发现。
-- 使用 JSONPath 从响应中提取候选字段。
-- 自动选择第一个非空值并保存到运行期参数。
-- 如果没有提取到非空值，按指定提示失败。
+## 6. 支持的提取
 
-当前状态：
+### 6.1 单值提取
 
-- 已实现并接入 behave 执行链路。
-- 适用于列表查询后提取商品编码、订单号、ID 等后续接口必需参数。
-
-### 3.7 断言响应体符合 OpenAPI schema
+```yaml
+extracts:
+  - jsonpath: $.data.id
+    parameter: resource_id
+```
 
 ```gherkin
-并且 响应体应符合 OpenAPI schema
+那么 保存响应字段 "$.data.id" 为 "resource_id"
 ```
 
-用途：
+### 6.2 首个非空值
 
-- 读取接口用例中的 `schema_assert.response_schema`。
-- 根据接口用例中的 `openapi.source` 解析 `$ref`。
-- 校验响应体是否符合 OpenAPI response schema。
+```yaml
+extracts:
+  - jsonpath: $..id
+    parameter: resource_id
+    first_non_empty: true
+    empty_message: 未找到业务资源
+```
 
-当前状态：
+```gherkin
+那么 保存首个非空响应字段 "$..id" 为 "resource_id"，否则提示 "未找到业务资源"
+```
 
-- 已实现并接入 behave 执行链路。
-- 支持 `$ref`、`allOf`、`object`、`array`、`required` 和基础类型校验。
+提取值进入运行期参数，可由后续 case/dataset 的 Jinja2 模板引用。
 
-## 4. 推荐 feature 模板
+## 7. 完整通用步骤集合
+
+当前 `features/steps/api_steps.py` 只提供：
+
+```gherkin
+当 执行接口用例 "<case_id>"
+当 使用数据集 "<dataset_id>" 执行接口用例 "<case_id>"
+那么 响应状态码应为 <integer>
+那么 保存响应字段 "<jsonpath>" 为 "<parameter>"
+那么 保存首个非空响应字段 "<jsonpath>" 为 "<parameter>"，否则提示 "<message>"
+那么 响应字段 "<jsonpath>" 应等于 "<expected>"
+那么 响应体应符合 OpenAPI schema
+```
+
+编译器会把同一 operation 的首条断言/提取写为“那么”，后续写为“并且”。
+
+## 8. 参数化协议
+
+当 case_id、dataset_id 或断言值中使用 `<column>` 时，Binding 必须提供非空 `examples`，且每行包含所有被引用列：
+
+```yaml
+operations:
+  - sequence: 1
+    case_id: api.search
+    dataset_id: api.search.<dataset_kind>
+    assertions:
+      - type: status_code
+        expected: "<expected_status>"
+examples:
+  - dataset_kind: positive
+    expected_status: 200
+  - dataset_kind: invalid
+    expected_status: 400
+```
+
+若存在占位符但缺 Examples，或 Examples 从未被任何执行字段引用，编译失败。
+
+## 9. 执行态 Feature 示例
 
 ```gherkin
 # language: zh-CN
-@ai-generated @api @module
-功能: <功能名称>
-  为了 <业务目标>
-  作为 <角色>
-  我希望 <能力或价值>
+@ai-compiled @api @binding-confirmed
+功能: search.feature 已确认接口自动化执行
+  该文件由设计态 Gherkin 与人工确认 Binding 编译生成，不应手工维护
 
-  @REQ-001 @scenario @positive
-  场景: <正向场景名称>
-    当 执行接口用例 "<case_id>"
+  @compiled @api @SCN-SEARCH-001 @REQ-SEARCH-001
+  场景: 有匹配商品时返回可购买商品
+    当 使用数据集 "api.search.positive" 执行接口用例 "api.search"
     那么 响应状态码应为 200
-    并且 保存响应字段 "$..id" 为 "id"
-
-  @REQ-002 @equivalence @negative
-  场景大纲: <参数化场景名称>
-    当 使用数据集 "<dataset_id>" 执行接口用例 "<case_id>"
-    那么 响应状态码应为 <status_code>
+    并且 响应字段 "$.items[0].available" 应等于 "true"
     并且 响应体应符合 OpenAPI schema
-
-    例子:
-      | dataset_id | status_code |
-      | xxx.valid  | 200         |
-      | xxx.empty  | 400         |
 ```
 
-## 5. 禁止生成的步骤形态
+这类文件只能由编译器生成。若需改变业务测试意图，修改设计态 Gherkin；若需改变接口映射或技术断言，修改并评审 Binding。
 
-AI 不应生成：
+## 10. 禁止项
 
-```gherkin
-当 调用登录接口
-当 请求 /passport/account/login/v2
-当 使用账号 user1 密码 123456 登录
-那么 登录成功
-那么 返回正确
-那么 页面显示成功
-```
-
-原因：
-
-- 这些步骤不可复用。
-- 会导致每个业务都要新增 Python step。
-- URL、账号、密码等实现细节应放到接口用例和数据集中。
-- “正确”“成功”等断言不够可观察。
-
-## 6. 后续可扩展步骤池
-
-后续阶段可按需登记，但登记后必须写入本协议：
-
-```gherkin
-假如 已加载 OpenAPI 文档 "<openapi_id>"
-当 根据场景 "<scenario_id>" 匹配 OpenAPI 接口
-那么 应匹配到 operationId "<operation_id>"
-并且 匹配置信度应不低于 <confidence>
-并且 数据库查询 "<sql_id>" 结果应满足 "<assertion_id>"
-```
-
-扩展原则：
-
-- 步骤必须通用。
-- 步骤必须面向测试意图，不面向某个业务硬编码。
-- 新步骤必须有执行引擎支撑。
-- 新步骤必须能被 AI 稳定套用。
+- 不在设计态业务 Gherkin 中出现 case_id、dataset_id、URL、operationId、JSONPath 或通用执行步骤。
+- 不把 UI-only 断言改写成接口字段断言。
+- 不因某个接口返回成功而把含 UI 断言的混合业务场景整体计为 passed。
+- 不手工维护编译生成的执行态 Feature。
+- 不把机器候选矩阵当作权威执行映射。
+- 不在 case YAML 中建立与 Binding 冲突的隐式断言。

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://autotestmart.local/schema/ai-bdd-workspace.schema.json",
+  "title": "AutoTestMart external AI-BDD workspace",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "workspace", "inputs", "environment"],
+  "properties": {
+    "version": {"const": "1.0"},
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_root", "generated_root", "runtime_root", "report_root"],
+      "properties": {
+        "input_root": {"type": "string", "minLength": 1},
+        "generated_root": {"type": "string", "minLength": 1},
+        "runtime_root": {"type": "string", "minLength": 1},
+        "report_root": {"type": "string", "minLength": 1}
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["openapi"],
+      "properties": {
+        "openapi": {"$ref": "#/$defs/pathList"},
+        "raw_requirements": {"$ref": "#/$defs/pathList"},
+        "normalized_prd": {"$ref": "#/$defs/pathList"}
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clarification": {"type": "string"},
+        "normalized_prd": {"type": "string"},
+        "bdd_design": {"type": "string"},
+        "bindings": {"type": "string"},
+        "executable_features": {"type": "string"},
+        "cases": {"type": "string"},
+        "datasets": {"type": "string"},
+        "quality_reports": {"type": "string"},
+        "allure_results": {"type": "string"},
+        "allure_report": {"type": "string"}
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["base_url"],
+      "properties": {
+        "base_url": {"type": "string", "minLength": 1},
+        "headers": {"type": "object"}
+      }
+    },
+    "data_sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["name", "type", "path"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "type": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "dataset_templates": {"type": "object"},
+    "behavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clean_before_run": {"type": "boolean"},
+        "allow_project_fallback": {"const": false},
+        "fail_on_missing_input": {"type": "boolean"},
+        "fail_on_invalid_openapi": {"type": "boolean"},
+        "fail_on_unresolved_binding": {"type": "boolean"}
+      }
+    }
+  },
+  "$defs": {
+    "pathList": {
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      ]
+    }
+  }
+}

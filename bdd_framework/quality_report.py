@@ -15,11 +15,18 @@ def write_trace_matrix_csv(rows: list[dict[str, Any]], path: Path | None = None)
     path.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = [
         "requirement_id",
+        "scenario_id",
+        "design_feature_file",
         "feature_file",
         "id",
         "title",
         "scenario_name",
         "scenario_tags",
+        "automation_scope",
+        "scope_reasons",
+        "binding_status",
+        "binding_file",
+        "operation_sequence",
         "operation_id",
         "method",
         "path",
@@ -37,6 +44,7 @@ def write_trace_matrix_csv(rows: list[dict[str, Any]], path: Path | None = None)
         "input_data",
         "quality_coverage",
         "http_status_code",
+        "unresolved",
     ]
     with path.open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=fieldnames, extrasaction="ignore")
@@ -289,15 +297,28 @@ def write_coverage_summary(rows: list[dict[str, Any]], path: Path | None = None)
     path = path or QUALITY_REPORT_DIR / "coverage_summary.md"
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    scenario_count = len({row["scenario_name"] for row in rows})
-    operation_count = len({row["operation_id"] for row in rows})
+    scenario_count = len({row.get("scenario_id") or row["scenario_name"] for row in rows})
+    operation_count = len({row["operation_id"] for row in rows if row.get("operation_id")})
     high_count = sum(1 for row in rows if row["match_confidence"] == "high")
     medium_count = sum(1 for row in rows if row["match_confidence"] == "medium")
     low_count = sum(1 for row in rows if row["match_confidence"] == "low")
-    passed_count = sum(1 for row in rows if row.get("execution_status") == "passed")
-    failed_count = sum(1 for row in rows if row.get("execution_status") == "failed")
-    skipped_count = sum(1 for row in rows if row.get("execution_status") == "skipped")
-    not_run_count = sum(1 for row in rows if row.get("execution_status") == "not_run")
+    passed_count = _scenario_status_count(rows, "passed")
+    failed_count = _scenario_status_count(rows, "failed")
+    skipped_count = _scenario_status_count(rows, "skipped")
+    not_run_count = _scenario_status_count(rows, "not_run")
+    e2e_pending_count = len(
+        {row.get("scenario_id") or row.get("scenario_name") for row in rows if row.get("automation_scope") == "e2e_pending"}
+    )
+    confirmed_count = len(
+        {row.get("scenario_id") or row.get("scenario_name") for row in rows if row.get("binding_status") == "confirmed"}
+    )
+    unresolved_count = len(
+        {
+            row.get("scenario_id") or row.get("scenario_name")
+            for row in rows
+            if row.get("binding_status") in {"candidate", "blocked"}
+        }
+    )
 
     content = f"""# AI-BDD 质量覆盖报告
 
@@ -305,7 +326,10 @@ def write_coverage_summary(rows: list[dict[str, Any]], path: Path | None = None)
 
 | 指标 | 数量 |
 | --- | --- |
-| BDD 场景数 | {scenario_count} |
+| 设计态 BDD 场景数 | {scenario_count} |
+| 已确认 API Binding 场景 | {confirmed_count} |
+| 待评审/阻塞 Binding 场景 | {unresolved_count} |
+| E2E 待接入场景 | {e2e_pending_count} |
 | 匹配 OpenAPI operation 数 | {operation_count} |
 | 高置信匹配 | {high_count} |
 | 中置信匹配 | {medium_count} |
@@ -320,6 +344,7 @@ def write_coverage_summary(rows: list[dict[str, Any]], path: Path | None = None)
 - 本报告由 `scripts/generate_quality_report.py` 生成。
 - 当前版本用于验证 BDD 场景与 OpenAPI operation 的追踪关系，并合并 behave 最终场景状态。
 - `passed` 仅表示场景最终通过；HTTP 请求成功但后续断言失败会统计为 `failed`。
+- `e2e_pending` 不计入接口自动化通过或失败，且不会被转换为接口断言。
 
 ## 3. 追踪矩阵
 
@@ -333,11 +358,11 @@ def write_execution_report_md(rows: list[dict[str, Any]], path: Path | None = No
     """Write a human-readable execution report."""
     path = path or QUALITY_REPORT_DIR / "human_execution_report.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    total = len(rows)
-    passed = sum(1 for row in rows if row.get("execution_status") == "passed")
-    failed = sum(1 for row in rows if row.get("execution_status") == "failed")
-    skipped = sum(1 for row in rows if row.get("execution_status") == "skipped")
-    not_run = sum(1 for row in rows if row.get("execution_status") == "not_run")
+    total = len({row.get("scenario_id") or row.get("scenario_name") for row in rows})
+    passed = _scenario_status_count(rows, "passed")
+    failed = _scenario_status_count(rows, "failed")
+    skipped = _scenario_status_count(rows, "skipped")
+    not_run = _scenario_status_count(rows, "not_run")
     table_rows = "\n".join(
         "| {id} | {title} | {expected} | {actual} | {assertion} | {root} | {input_data} | {coverage} |".format(
             id=_md(row.get("id", "")),
@@ -406,3 +431,13 @@ def write_failed_cases_md(rows: list[dict[str, Any]], path: Path | None = None) 
 
 def _md(value: Any) -> str:
     return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def _scenario_status_count(rows: list[dict[str, Any]], status: str) -> int:
+    return len(
+        {
+            row.get("scenario_id") or row.get("scenario_name")
+            for row in rows
+            if row.get("execution_status") == status
+        }
+    )

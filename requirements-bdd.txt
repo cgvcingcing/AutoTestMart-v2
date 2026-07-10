@@ -1,9 +1,9 @@
-# AI-BDD 改造独立依赖清单
+# AI-BDD 主线依赖清单
 #
 # 说明：
 # - 当前文件不替换现有 requirements.txt。
-# - 第一阶段用于 behave + OpenAPI + 参数化能力试运行。
-# - 版本使用下限约束，避免强行追随最新版本造成环境不稳定。
+# - 覆盖外置配置、BDD 编译执行、OpenAPI 校验、参数化、契约测试和报告能力。
+# - 除 Schemathesis 兼容性锁定外，使用下限约束避免无必要的版本绑定。
 
 # BDD 执行
 behave>=1.2.6
@@ -24,10 +24,7 @@ jsonschema>=4.0.0
 
 # OpenAPI 解析、校验与契约测试
 openapi-spec-validator>=0.7.0
-prance>=23.6.21.0
-openapi-core>=0.19.0
-schemathesis>=3.25.0
+schemathesis==4.21.10
 
-# 数据源
-PyMySQL>=1.1.0
+# Excel 外置数据源；数据库当前仅支持读取预先导出的 JSON
 openpyxl>=3.1.0

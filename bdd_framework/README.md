@@ -1,52 +1,35 @@
 # bdd_framework
 
-该目录用于承载 AI-BDD 改造中的通用胶水层。
+该目录承载 AI-BDD 主线的通用框架能力。它不负责生成业务规则，而是把设计态场景、安全外置配置、OpenAPI、人工确认 Binding 和 Behave 执行串成可审计链路。
 
-目标不是大量自研接口测试框架，而是把成熟库组合起来：
+## 模块分层
 
-- behave：BDD 执行
-- requests/httpx：HTTP 请求
-- PyYAML：接口用例和数据集读取
-- Jinja2：参数渲染
-- jsonpath-ng：响应字段提取
-- jsonschema：响应结构校验
-- openapi-spec-validator / prance / openapi-core：OpenAPI 解析和校验
-- Schemathesis：OpenAPI 契约、边界、异常测试
-- allure-behave：测试报告
+| 层 | 主要模块 | 职责 |
+| --- | --- | --- |
+| 外置工作区 | `workspace_config.py`、`artifact_config.py`、`generation_manifest.py` | 配置校验、环境变量展开、路径隔离、产物登记与安全清理 |
+| 设计解析 | `scenario_parser.py`、`assertion_classifier.py` | 解析设计态 Gherkin，识别稳定场景 ID 和 automation scope |
+| 接口索引 | `openapi_index.py`、`trace_matrix.py`、`openapi_naming.py` | 校验 OpenAPI、建立 operation 索引、生成可解释候选 |
+| Binding | `scenario_binding.py`、`binding_quality.py` | 保存人工可审查映射、保留 confirmed 决策、生成权威追踪链 |
+| 编译 | `feature_compiler.py`、`openapi_generator.py` | 由 confirmed Binding 生成 case/dataset 和执行态 Feature |
+| 执行 | `case_loader.py`、`request_runner.py`、`extractor.py`、`assertion.py`、`schema_validator.py` | 参数渲染、HTTP、JSONPath、状态码/字段及受支持 OpenAPI schema 子集断言 |
+| 报告 | `quality_report.py` | 汇总 Requirement → Scenario → Binding → Operation → Execution |
 
-当前模块：
+## 事实源边界
 
-| 模块 | 作用 |
-| --- | --- |
-| `paths.py` | 项目路径约定 |
-| `yaml_utils.py` | YAML 读写 |
-| `case_loader.py` | 读取接口用例和数据集 |
-| `template.py` | 使用 Jinja2 渲染变量 |
-| `request_runner.py` | 执行真实 HTTP 请求 |
-| `extractor.py` | 使用 JSONPath 提取响应字段 |
-| `assertion.py` | 执行状态码和字段断言 |
-| `openapi_index.py` | 读取 OpenAPI、校验并建立 operation 索引 |
-| `scenario_parser.py` | 解析 feature 场景摘要 |
-| `trace_matrix.py` | 生成场景-接口追踪矩阵 |
-| `data_generator.py` | 基于 OpenAPI schema 生成多维数据集 |
-| `quality_report.py` | 汇总质量覆盖报告、执行结果报告和失败聚合 |
+- 设计态业务 Gherkin：测试设计事实源，不包含 `case_id`、URL、JSONPath 或通用执行步骤。
+- Scenario Binding：接口映射、顺序、提取、断言及人工确认状态的事实源。
+- case/dataset：编译生成的请求与参数化数据；case 中的 OpenAPI response schema 是 schema 断言元数据。
+- 执行态 Feature：可重建的 Behave 编译产物，只引用通用步骤。
 
-一键运行：
+## 运行原则
 
-```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py
-```
+- 正式运行必须先通过 `configure_workspace()` 选择 `--config` 或 `AI_BDD_CONFIG`。
+- 仓库内 fixture 仅由 `--project-fixtures` 显式启用。
+- OpenAPI 校验失败立即中止，不吞掉校验异常。
+- `candidate`、`blocked`、`unresolved` 在严格模式下阻断 API 编译。
+- `e2e_pending` 被保留和统计，但不进入接口阶段 passed/failed。
+- 只有 manifest 登记且 `cleanup: true` 的外置产物可以被例行清理。
 
-当前闭环已支持：
+响应 schema 校验当前支持本地 `$ref`、`allOf`、object 的 required/properties、array items 和基础类型；尚未覆盖完整 OpenAPI/JSON Schema 关键字。`jsonschema` 当前用于外置工作区配置校验。
 
-- behave 中文 Gherkin
-- 通用步骤库
-- 接口用例 YAML
-- 固定数据集和 OpenAPI 生成数据集
-- 真实 HTTP 请求执行
-- JSONPath 字段提取
-- 状态码和字段断言
-- OpenAPI operation 索引
-- BDD 场景与 OpenAPI 接口追踪矩阵
-- Allure 报告
-- 质量覆盖报告、人类可读执行报告和失败聚合报告
+依赖包括 Behave、Requests、PyYAML、Jinja2、jsonpath-ng、jsonschema、openapi-spec-validator、Schemathesis 4.21.10、openpyxl 和 allure-behave。以 `requirements-bdd.txt` 为准。

@@ -5,8 +5,6 @@ from pathlib import Path
 from typing import Any
 
 from openapi_spec_validator import validate
-from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
-
 from bdd_framework.artifact_config import openapi_input_paths
 from bdd_framework.paths import OPENAPI_DIR
 from bdd_framework.yaml_utils import load_yaml
@@ -61,10 +59,7 @@ def load_openapi_documents(directory: Path = OPENAPI_DIR) -> list[tuple[Path, di
 
     for path in sorted(list(directory.glob("*.yaml")) + list(directory.glob("*.yml")) + list(directory.glob("*.json"))):
         spec = load_yaml(path)
-        try:
-            validate(spec)
-        except OpenAPIValidationError:
-            pass
+        validate(spec)
         docs.append((path, spec))
     return docs
 
@@ -79,10 +74,7 @@ def load_configured_openapi_documents() -> list[tuple[Path, dict[str, Any]]]:
         if not path.exists():
             raise FileNotFoundError(f"OpenAPI 输入不存在：{path}")
         spec = load_yaml(path)
-        try:
-            validate(spec)
-        except OpenAPIValidationError:
-            pass
+        validate(spec)
         docs.append((path, spec))
     return docs
 

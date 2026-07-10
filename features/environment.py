@@ -1,6 +1,7 @@
 """Behave runtime hooks for the AI-BDD API automation flow."""
 
 from bdd_framework.artifact_config import output_quality_report_dir
+from bdd_framework.generation_manifest import record_generated
 from bdd_framework.yaml_utils import dump_yaml
 
 
@@ -48,10 +49,12 @@ def after_scenario(context, scenario):
 
 def after_all(context):
     """Persist a lightweight execution summary for coverage reporting."""
+    output = output_quality_report_dir() / "behave_execution_summary.yaml"
     dump_yaml(
-        output_quality_report_dir() / "behave_execution_summary.yaml",
+        output,
         {"executions": context.ai_bdd.get("executions", [])},
     )
+    record_generated([output], "behave_execution_summary")
 
 
 def _status_name(status):

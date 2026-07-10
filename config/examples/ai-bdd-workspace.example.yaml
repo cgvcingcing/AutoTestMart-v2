@@ -1,0 +1,42 @@
+version: "1.0"
+
+workspace:
+  input_root: /absolute/path/to/external-workspace/inputs
+  generated_root: /absolute/path/to/external-workspace/generated
+  runtime_root: /absolute/path/to/external-workspace/runtime
+  report_root: /absolute/path/to/external-workspace/reports
+
+inputs:
+  raw_requirements:
+    - requirements/raw
+  normalized_prd:
+    - requirements/normalized
+  openapi:
+    - openapi
+
+outputs:
+  clarification: clarification
+  normalized_prd: normalized-prd
+  bdd_design: bdd-design
+  bindings: bindings
+  executable_features: executable-features
+  cases: cases
+  datasets: datasets
+  quality_reports: quality-coverage
+  allure_results: allure-results
+  allure_report: allure-report
+
+environment:
+  base_url: https://test.example.com
+  headers:
+    Authorization: Bearer ${TEST_TOKEN}
+
+data_sources: []
+dataset_templates: {}
+
+behavior:
+  clean_before_run: true
+  allow_project_fallback: false
+  fail_on_missing_input: true
+  fail_on_invalid_openapi: true
+  fail_on_unresolved_binding: true

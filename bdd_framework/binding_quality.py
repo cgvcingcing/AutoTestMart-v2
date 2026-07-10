@@ -1,0 +1,212 @@
+"""Build the authoritative Requirement-to-Execution trace from scenario bindings."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from bdd_framework.scenario_binding import load_binding_documents
+from bdd_framework.yaml_utils import load_yaml
+
+
+def build_binding_trace_rows(binding_dir: Path, execution_summary_path: Path) -> list[dict[str, Any]]:
+    """Build primary trace rows from reviewed bindings rather than heuristic matching."""
+    executions = _load_executions(execution_summary_path)
+    rows: list[dict[str, Any]] = []
+    for binding_path, document in load_binding_documents(binding_dir):
+        for binding in document.get("bindings", []):
+            operations = binding.get("operations", []) or []
+            if not operations:
+                rows.append(_base_row(binding_path, binding, document))
+                continue
+            for index, operation in enumerate(operations, start=1):
+                row = _base_row(binding_path, binding, document)
+                row.update(_operation_fields(binding, operation, index))
+                matched = _match_executions(
+                    executions,
+                    row["scenario_name"],
+                    str(operation.get("case_id", "")),
+                )
+                _merge_execution(row, matched)
+                rows.append(row)
+    return rows
+
+
+def build_candidate_debug_rows(binding_dir: Path) -> list[dict[str, Any]]:
+    """Flatten all machine-generated candidates for review/debugging only."""
+    rows: list[dict[str, Any]] = []
+    for binding_path, document in load_binding_documents(binding_dir):
+        for binding in document.get("bindings", []):
+            candidates = binding.get("operation_candidates", []) or []
+            if not candidates:
+                rows.append(_base_row(binding_path, binding, document))
+                continue
+            for index, candidate in enumerate(candidates, start=1):
+                row = _base_row(binding_path, binding, document)
+                row.update(
+                    {
+                        "operation_sequence": index,
+                        "operation_id": candidate.get("operation_id", ""),
+                        "method": candidate.get("method", ""),
+                        "path": candidate.get("path", ""),
+                        "openapi_file": candidate.get("openapi_file", ""),
+                        "match_confidence": candidate.get("confidence", ""),
+                        "match_reason": candidate.get("match_reason", ""),
+                        "case_id": candidate.get("suggested_case_id", ""),
+                        "dataset_id": candidate.get("suggested_dataset_id", ""),
+                    }
+                )
+                rows.append(row)
+    return rows
+
+
+def _base_row(binding_path: Path, binding: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
+    scenario = binding.get("scenario", {}) or {}
+    scope = binding.get("automation_scope", "unresolved")
+    status = binding.get("binding_status", "blocked")
+    execution_status = "e2e_pending" if scope == "e2e_pending" else "not_run"
+    assertion_result = "不适用（待 E2E）" if scope == "e2e_pending" else "未执行"
+    return {
+        "requirement_id": ",".join((binding.get("requirement", {}) or {}).get("requirement_ids", [])),
+        "scenario_id": scenario.get("scenario_id", ""),
+        "design_feature_file": scenario.get("source_file") or document.get("source_feature", ""),
+        "feature_file": scenario.get("source_file") or document.get("source_feature", ""),
+        "scenario_name": scenario.get("name", ""),
+        "scenario_tags": " ".join(scenario.get("tags", []) or []),
+        "automation_scope": scope,
+        "scope_reasons": "；".join(binding.get("scope_reasons", []) or []),
+        "binding_status": status,
+        "binding_file": str(binding_path),
+        "operation_sequence": "",
+        "operation_id": "",
+        "method": "",
+        "path": "",
+        "openapi_file": "",
+        "match_confidence": "",
+        "match_reason": "",
+        "case_id": "",
+        "dataset_id": "",
+        "execution_status": execution_status,
+        "expected_result": "",
+        "actual_result": "待 E2E 接入" if scope == "e2e_pending" else "未执行",
+        "assertion_result": assertion_result,
+        "failure_root_cause": "",
+        "failed_step": "",
+        "input_data": "",
+        "quality_coverage": f"scope={scope}; binding={status}",
+        "http_status_code": "",
+        "id": scenario.get("scenario_id", ""),
+        "title": scenario.get("name", ""),
+        "unresolved": "；".join(binding.get("unresolved", []) or []),
+    }
+
+
+def _operation_fields(binding: dict[str, Any], operation: dict[str, Any], index: int) -> dict[str, Any]:
+    candidate = _candidate_for_operation(binding, operation)
+    return {
+        "operation_sequence": operation.get("sequence", index),
+        "operation_id": operation.get("operation_id") or candidate.get("operation_id", ""),
+        "method": operation.get("method") or candidate.get("method", ""),
+        "path": operation.get("path") or candidate.get("path", ""),
+        "openapi_file": operation.get("openapi_file") or candidate.get("openapi_file", ""),
+        "match_confidence": candidate.get("confidence", "confirmed"),
+        "match_reason": candidate.get("match_reason", "人工确认 Binding"),
+        "case_id": operation.get("case_id", ""),
+        "dataset_id": operation.get("dataset_id", ""),
+        "expected_result": _expected_assertions(operation.get("assertions", []) or []),
+    }
+
+
+def _candidate_for_operation(binding: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
+    operation_id = operation.get("operation_id")
+    case_id = operation.get("case_id")
+    for candidate in binding.get("operation_candidates", []) or []:
+        if operation_id and candidate.get("operation_id") == operation_id:
+            return candidate
+        if case_id and candidate.get("suggested_case_id") == case_id:
+            return candidate
+    return {}
+
+
+def _load_executions(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    data = load_yaml(path)
+    executions = data.get("executions", []) if isinstance(data, dict) else []
+    return executions if isinstance(executions, list) else []
+
+
+def _match_executions(executions: list[dict[str, Any]], scenario_name: str, case_id: str) -> list[dict[str, Any]]:
+    return [
+        item
+        for item in executions
+        if scenario_name in _scenario_keys(str(item.get("scenario", "")))
+        and (not case_id or item.get("case_id") == case_id)
+    ]
+
+
+def _scenario_keys(execution_name: str) -> list[str]:
+    keys = [execution_name] if execution_name else []
+    if " -- @" in execution_name:
+        keys.append(execution_name.split(" -- @", 1)[0])
+    return keys
+
+
+def _merge_execution(row: dict[str, Any], executions: list[dict[str, Any]]) -> None:
+    if not executions:
+        return
+    statuses = [str(item.get("scenario_status", "")).lower() for item in executions]
+    if any(status in {"failed", "broken"} for status in statuses):
+        status = "failed"
+    elif any(status == "skipped" for status in statuses):
+        status = "skipped"
+    elif statuses and all(status == "passed" for status in statuses):
+        status = "passed"
+    else:
+        status = statuses[0] or "executed"
+    row["execution_status"] = status
+    row["dataset_id"] = _join_unique(item.get("dataset_id") for item in executions) or row.get("dataset_id", "")
+    row["http_status_code"] = _join_unique(item.get("http_status_code") for item in executions)
+    row["actual_result"] = _join_unique(
+        f"HTTP {item.get('http_status_code')}; scenario {status}"
+        if item.get("http_status_code") is not None
+        else f"scenario {status}"
+        for item in executions
+    )
+    row["assertion_result"] = "通过" if status == "passed" else ("未执行" if status == "not_run" else "不通过")
+    row["failure_root_cause"] = _join_unique(item.get("failure_message") for item in executions)
+    row["failed_step"] = _join_unique(item.get("failed_step") for item in executions)
+    row["input_data"] = _join_unique(_request_summary(item.get("request", {}) or {}) for item in executions)
+
+
+def _expected_assertions(assertions: list[dict[str, Any]]) -> str:
+    values = []
+    for assertion in assertions:
+        assertion_type = assertion.get("type")
+        if assertion_type == "status_code":
+            values.append(f"HTTP {assertion.get('expected')}")
+        elif assertion_type == "schema":
+            values.append("符合 OpenAPI schema")
+        elif assertion_type == "jsonpath_equals":
+            values.append(f"{assertion.get('jsonpath')}={assertion.get('expected')}")
+    return "；".join(values)
+
+
+def _request_summary(request: dict[str, Any]) -> str:
+    parts = [str(value) for value in (request.get("method"), request.get("url")) if value]
+    if request.get("params"):
+        parts.append(f"params={request['params']}")
+    if request.get("json") or request.get("data"):
+        parts.append(f"body={request.get('json') or request.get('data')}")
+    return " ".join(parts)
+
+
+def _join_unique(values) -> str:
+    result: list[str] = []
+    for value in values:
+        if value is None or value == "":
+            continue
+        text = str(value)
+        if text not in result:
+            result.append(text)
+    return ",".join(result)
