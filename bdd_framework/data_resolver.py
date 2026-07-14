@@ -126,6 +126,8 @@ def _operation_key(case: dict[str, Any] | None) -> str | None:
     if not case:
         return None
     openapi = case.get("openapi", {}) or {}
+    if all(openapi.get(key) for key in ("source_id", "operation_id", "method", "path")):
+        return ":".join(str(openapi[key]) for key in ("source_id", "operation_id", "method", "path"))
     return openapi.get("operation_id") or openapi.get("path") or case.get("id")
 
 

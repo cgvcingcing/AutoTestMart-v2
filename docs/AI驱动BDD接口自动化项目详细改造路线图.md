@@ -1,292 +1,122 @@
-# AI 驱动 BDD 接口自动化项目详细改造路线图
+# AI 驱动 BDD 接口自动化框架路线图
 
-## 1. 目标
+## 1. 当前结论
 
-项目目标不是让 AI 直接拼接可执行接口脚本，而是建立可审查、可重建、可追踪的测试生产链：
+AutoTestMart-v2 已完成从“仓库内样例驱动脚本集合”到“可安装、资产外置、契约严格、CLI 统一”的框架化改造。
 
-```text
-外置输入 + 外置配置
-  → 范式 PRD
-  → 测试用例 Skill 生成设计态业务 Gherkin
-  → Scope 分类
-  → OpenAPI 接口集候选
-  → 人工确认 Scenario Binding
-  → case/dataset/JSONPath 执行协议
-  → 编译执行态 Feature
-  → HTTP 参数化执行
-  → Allure + 质量覆盖报告
-```
-
-## 2. 三层资产模型
-
-### 2.1 设计态业务 Gherkin
-
-职责：表达“为什么测、测什么、业务结果是什么”。
-
-- 输入：范式 PRD、澄清结论、业务规则。
-- 生成方：测试用例 Skill/AI，人工评审。
-- 稳定键：`@SCN-*`。
-- 可观测范围：api、api_indirect、e2e_pending、unresolved。
-- 禁止：case_id、dataset_id、URL、operationId、JSONPath、通用执行步骤。
-
-它是唯一测试设计事实源。
-
-### 2.2 Scenario Binding
-
-职责：把设计意图与当前技术实现连接起来。
-
-- 保存 OpenAPI operation 候选及匹配理由。
-- 保存人工确认状态和评审证据。
-- 支持一个场景绑定多个 operation。
-- 保存 case/dataset、执行顺序、提取和显式断言。
-- 允许在 OpenAPI 或生成资产更新后保留 confirmed 决策。
-
-它是接口执行映射事实源。
-
-### 2.3 执行态 Feature
-
-职责：让 Behave 使用稳定通用步骤执行 confirmed Binding。
-
-- 由编译器生成。
-- 可删除、可重建。
-- 不手工维护。
-- 不反向成为业务测试设计事实源。
-
-## 3. 为什么必须分层
-
-直接让 AI 从 PRD 生成带 case_id 的 Feature 会产生四类问题：
-
-1. 业务意图被当前接口结构绑死，接口变化会污染测试设计。
-2. AI 匹配错误会被误认为已确认自动化。
-3. UI 结果可能被错误替换成接口字段断言。
-4. 人工难以区分“业务覆盖”和“技术执行覆盖”。
-
-分层后，业务场景可以稳定存在，Binding 可随实现变化而重新评审，执行 Feature 可随时重建。
-
-## 4. 外置工作区架构
-
-正式输入和配置全部放在仓库外：
+当前主链路：
 
 ```text
-external-workspace/
-├── ai-bdd.yaml
-├── inputs/       # 人工或外部系统提供的事实资产
-├── generated/    # 可生成资产与人工管理 Binding
-├── runtime/      # Allure results、运行态中间结果
-└── reports/      # 质量报告、Allure HTML、契约报告
+外置需求/PRD
+  → 待评审设计 scaffold
+  → 人工评审设计态 Gherkin
+  → OpenAPI Case/Dataset
+  → 候选 Binding
+  → 人工 confirmed Binding
+  → 编译 Feature
+  → HTTP + OpenAPI runtime validation
+  → operation-level Execution
+  → strict quality report
 ```
 
-框架通过 JSON Schema 校验配置，并在任何输入读取或产物写入前做 root 越界保护。四个 root 必须彼此独立，正式配置文件也必须位于仓库外。正式运行禁止项目内 fallback，只有 `--project-fixtures` 可显式启用仓库测试资产。
+## 2. 已落地架构决策
 
-脱敏示例配置进入版本控制是为了稳定字段契约和帮助使用者创建外置配置；它不包含真实路径、账号、token 或业务数据，因此不与“正式配置外置”矛盾。
+### 2.1 逻辑层
 
-## 5. 已落地阶段
+- Requirement、Rule、Scenario、Scope 和断言意图与 HTTP 技术细节分离。
+- Scenario ID 是设计、Binding、执行和报告的稳定主键。
+- API、API-indirect、E2E-pending、Unresolved 的可观测边界互斥。
+- AI/匹配结果只产生 candidate，不替代人工业务确认。
 
-### 阶段 A：外置配置和安全产物管理
+### 2.2 物理资产层
 
-已实现：
+- OpenAPI、Binding、Case、Dataset、可执行 Feature 全部位于外置 workspace。
+- 所有正式资产使用 v2 Pydantic 契约。
+- OpenAPI operation 使用 `source_id + operation_id + method + path` 唯一标识。
+- Case 不复制响应 Schema；Dataset 显式记录所属 Case、operation identity、values 和 unresolved_fields。
+- manifest 只清理可证明安全的外置生成资产。
 
-- `workspace_config.py`：选择、校验、展开外置配置。
-- `artifact_config.py`：所有输入输出目录从配置解析。
-- `generation_manifest.py`：登记生成产物和清理属性。
-- `clean_ai_bdd_artifacts.py`：只清理 manifest 允许项。
-- `config/schema/ai-bdd-workspace.schema.json`。
-- `config/examples/ai-bdd-workspace.example.yaml`。
+### 2.3 执行层
 
-关键结果：输入资产和生成产物彻底分目录；人工 confirmed Binding 不会被例行清理。
+- Behave 消费编译 Feature 和包内通用步骤。
+- requests.Session 提供成熟 HTTP transport 能力。
+- openapi-core 从外置原始规范做 operation 级请求/响应校验。
+- 每个 operation 生成独立 Execution；报告按完整严格键关联。
+- Allure、Execution、契约结果和质量报告均外置并脱敏。
 
-### 阶段 B：设计态 Gherkin 与 Scope
+## 3. 社区框架采用策略
 
-已实现：
+| 问题 | 采用方案 | 领域薄层职责 |
+| --- | --- | --- |
+| 配置/模型 | Pydantic v2 | root 隔离和业务错误文案 |
+| OpenAPI 文档校验 | openapi-spec-validator | 多 source identity 索引 |
+| OpenAPI 运行时 | openapi-core | Case/Execution 适配 |
+| Gherkin AST | gherkin-official | Scope 与 Scenario ID 门禁 |
+| HTTP | requests + urllib3 Retry | 外置 transport 映射与证据 |
+| 匹配 | RapidFuzz | 可解释权重和人工门禁 |
+| CLI | Click | 工作流编排 |
+| 契约探索 | Schemathesis | 外置配置、报告和脱敏 |
+| AI provider | LiteLLM（可选） | 不伪造事实的草稿协议 |
+| 数据库 | SQLAlchemy + SQLGlot + Tenacity | 命名 SQL、读写隔离、安全门禁、事务与脱敏证据 |
 
-- Feature 标签继承。
-- Scenario/Scenario Outline/Examples 解析。
-- `@SCN-*`、`@SCENARIO-*`、`@SID-*` 等稳定 ID 兼容。
-- API、API-indirect、E2E-pending、unresolved 分类。
-- 缺场景 ID、显式 unresolved 或 API/UI 混合场景阻断。
+报告关联、Binding 审核、资产 ownership 等属于项目领域规则，没有合适的通用框架替代，因此保留薄实现并通过回归测试约束。
 
-关键结果：当前接口自动化阶段不定义 UI 断言转换。UI-only 设计保留，等待未来独立 E2E 层。
+## 4. 明确不做
 
-### 阶段 C：OpenAPI 与 Scenario Binding
+- 不把 OpenAPI 当作业务需求或业务断言事实源。
+- 不把 Template provider 的脚手架宣称为 AI 理解结果。
+- 不自动把 candidate 升级为 confirmed。
+- 不把 UI 结果转换成 API 成功。
+- 不把 `minimum`、类型默认值或随机值伪装为业务测试数据。
+- 不在仓库内保存正式输入、生成资产、运行数据、报告、venv 或固定业务 fixture。
+- 不提供任意 SQL 控制台；数据库能力仅允许外置命名 SELECT/INSERT/UPDATE/DELETE，并受独立凭据、白名单、环境保护和行数上限约束。
 
-已实现：
+## 5. 下一阶段
 
-- OpenAPI 校验和 operation 索引。
-- 规则化、可解释的候选匹配。
-- candidate/confirmed/blocked/not_applicable 状态。
-- confirmed operations、examples、review 和 unresolved 保留。
-- 多接口 sequence、extracts、assertions。
+### 5.1 P0：真实业务基准链
 
-关键结果：机器候选永远不会自动成为权威执行映射。
-
-### 阶段 D：编译式接口执行
-
-已实现：
-
-- OpenAPI 生成 case/dataset。
-- 业务流水线不再为每个 operation 直接生成正式执行 Feature。
-- confirmed Binding 编译为 Behave 通用步骤 Feature。
-- 参数化 Examples、运行期提取、状态码、JSONPath 等值和 schema 断言。
-- dry-run 后执行真实 HTTP。
-
-关键结果：设计态与执行态彻底分层，执行产物可重建。
-
-### 阶段 E：契约与质量报告
-
-已实现：
-
-- Schemathesis 4.21.10，使用 `--url`。
-- NDJSON 与 summary 输出，保留非零退出码。
-- 权威追踪矩阵和候选调试矩阵分离。
-- e2e_pending 独立统计。
-- Allure request/response 证据。
-
-权威追踪链：
-
-```text
-Requirement
-→ Design Scenario
-→ automation_scope
-→ binding_status
-→ confirmed Operations
-→ case/dataset
-→ Execution
-```
-
-### 阶段 F：上游资产和 Skill 对齐
-
-已实现：
-
-- 外置 raw requirement 文本/Markdown 输入。
-- clarification、范式 PRD、设计态 Gherkin scaffold 输出。
-- 上游设计资产登记为 `cleanup: false`，不会在执行前被默认清理。
-- 测试用例 Skill 强制稳定场景 ID、单一 Scope 和业务表达。
-- Skill 禁止输出执行 Binding 细节。
-
-## 6. 关键实现约束
-
-### 6.1 OpenAPI 不是业务测试设计
-
-OpenAPI 可提供接口形状、参数和 schema，但不能替代 PRD 中的业务规则。OpenAPI 生成的 case/dataset 是执行素材；业务场景仍由范式 PRD 和测试设计方法产生。
-
-### 6.2 case YAML 不是断言事实源
-
-case 保存 method、path、headers、parameters/body 和 OpenAPI 元数据。业务执行断言由 confirmed Binding 显式声明。schema 断言读取 `case.openapi.response_schema`。
-
-### 6.3 UI 结果不能由 API 成功代替
-
-例如“页面展示角标”和“接口返回活动标识”是两个可关联但不同的可观测行为。当前阶段前者是 e2e_pending，后者可为 api；必须拆成独立场景，分别追踪。
-
-### 6.4 清理必须可证明安全
-
-清理脚本不能按目录猜测生成文件。只有 manifest 登记、位于允许 root、且 cleanup=true 的条目可删除。人工管理的 Binding cleanup=false，清理后其 manifest 登记也必须保留。
-
-### 6.5 外置优先不是“可选优先级”
-
-正式运行没有仓库业务 fallback。若缺外置配置或输入，应 fail-fast。仓库 fixture 只服务框架测试。
-
-## 7. 后续改造路线
-
-### 7.1 真实业务基准试点
-
-目标：用一条真实业务链验证架构，而不是继续增加模拟能力。
+目标：选择一个外置真实业务项目验证完整追踪链。
 
 验收：
 
-- 外置范式 PRD、设计态 Gherkin 和 OpenAPI 完整。
-- API 场景均有人工确认 Binding 或明确阻塞原因。
-- 多接口参数传递可执行。
-- Allure 与权威追踪矩阵一致。
-- 真实配置和业务资产不进入仓库。
+- 每个 API 场景都有 confirmed Binding 或明确 blocked 原因。
+- 多 operation 参数传递可执行。
+- OpenAPI runtime、业务断言和 Schemathesis 结果口径分离。
+- Execution、Allure 和质量矩阵一致。
+- 清理后可从外置输入重建所有生成资产。
 
-### 7.2 Binding Schema 与变更影响分析
+### 5.2 P1：密钥与环境治理
 
-目标：让 Binding 更容易编辑、校验和升级。
+- 接入企业 secret provider 时采用成熟 SDK。
+- 环境探活、权限和依赖检查形成独立 preflight。
+- 证书、token 和代理值不得进入报告、manifest 或异常文本。
 
-计划：
+### 5.3 P1：独立 E2E 层
 
-- 为 Binding 增加 JSON Schema。
-- 校验 operationId 在当前 OpenAPI 中存在。
-- 检测 case/dataset 是否存在。
-- 设计场景或 OpenAPI 变化时生成影响报告。
-- 对 confirmed 变更要求重新评审。
+- 为 e2e_pending 定义独立 Binding 和执行器。
+- 浏览器采用成熟框架，不复用 API 通过状态。
+- 报告层共享 Requirement/Scenario 追踪，但结果分别判定。
 
-### 7.3 数据与环境生命周期
+### 5.4 P1：并发与分布式执行
 
-目标：解决真实接口测试的数据准备、隔离和回收。
+- 先定义 execution run identity 和目录隔离，再引入并发框架。
+- manifest、运行参数和报告合并必须无共享可变状态。
+- 在未完成隔离前不宣称并发安全。
 
-计划：
+### 5.5 P2：契约演进
 
-- 外置数据源契约标准化。
-- 当前继续使用 YAML/JSON/CSV/Excel 和 SQL 导出 JSON，不宣称直接数据库连接能力。
-- fixture setup/teardown 与证据记录。
-- 运行实例隔离和并发安全。
-- 环境探活、权限和依赖检查。
-- 密钥系统集成，避免长效 token。
+- 发布 Binding JSON Schema。
+- 为 v2→后续版本提供显式 migration。
+- 增加 OpenAPI 3.1 真实规范兼容矩阵。
+- 对外置资产做变更影响报告。
 
-### 7.4 独立 E2E 层
+## 6. 完成定义
 
-目标：消费当前保留的 e2e_pending 场景，不破坏 API 层口径。
+每个阶段必须同时满足：
 
-计划：
-
-- 定义独立 E2E Binding 和执行协议。
-- 选择浏览器/移动端执行器。
-- 建立 UI locator/页面对象等技术资产。
-- 报告层合并追踪，但 API 与 E2E 结果独立判定。
-
-不存在“把 UI 断言转换为接口断言”的中间方案。
-
-### 7.5 AI 增强但保留人工门禁
-
-目标：提升候选排序、断言建议和变更分析效率。
-
-计划：
-
-- AI 语义匹配 operation 候选。
-- 基于 OpenAPI 和设计场景建议 Binding operations。
-- 识别设计态场景中的混合可观测点。
-- 生成评审摘要和风险提示。
-
-AI 输出仍为 candidate，不能跳过 confirmed 门禁。
-
-## 8. 测试策略
-
-### 单元测试
-
-- 配置 Schema、环境变量展开和路径越界。
-- manifest 清理保护。
-- 场景 ID、Scope 和 API/UI 混合分类。
-- Binding 候选、confirmed 保留和编译阻断。
-- 多接口顺序、Examples 和通用步骤。
-- OpenAPI invalid fail-fast。
-- case 无隐式断言。
-- Schemathesis 命令和退出码。
-- 权威报告与 e2e_pending 口径。
-
-### 集成验证
-
-- 外置 scaffold 流水线。
-- OpenAPI → case/dataset。
-- design Gherkin → Binding → compiled Feature。
-- Behave dry-run 无 undefined steps。
-- fixture 最小 HTTP/报告链路。
-
-### 仓库安全验证
-
-- 漂移词扫描。
-- `git diff --check`。
-- 确认真实配置和业务输出未入库。
-- 确认指定用户业务资产未被自动迁移或改写。
-
-## 9. 完成定义
-
-本项目“接口自动化阶段完成”不以文件数量或百分比判断，而以以下证据判断：
-
-- 正式运行无需仓库业务 fallback。
-- 设计 Gherkin、Binding、执行 Feature 三层边界稳定。
-- candidate 不能被误报为 confirmed 覆盖。
-- UI-only 不会被接口通过掩盖。
-- confirmed API 场景可从需求追踪到执行结果。
-- OpenAPI、配置、数据、执行和报告失败均有明确非零状态或阻塞证据。
-- 真实业务试点可重复运行，产物可安全清理和重建。
+- 代码实现、Pydantic 契约、JSON Schema、文档一致。
+- 正式输入输出全部外置。
+- 测试只使用临时外置工作区。
+- wheel 安装后不依赖仓库根目录。
+- CLI 返回正确退出码，敏感信息不落盘。
+- 不存在按名称、标题或不完整 operation 字段的模糊追踪。

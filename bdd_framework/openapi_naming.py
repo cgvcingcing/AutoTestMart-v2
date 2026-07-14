@@ -31,14 +31,14 @@ VERB_WORDS = {
 }
 
 
-def build_operation_key_map(operations: list[OpenApiOperation]) -> dict[tuple[str, str, str], str]:
+def build_operation_key_map(operations: list[OpenApiOperation]) -> dict[tuple[str, str, str, str], str]:
     """Return stable short keys for operations, adding a hash only on conflict."""
     base_keys = {operation_identity(operation): operation_key(operation) for operation in operations}
     counts: dict[str, int] = {}
     for key in base_keys.values():
         counts[key] = counts.get(key, 0) + 1
 
-    result: dict[tuple[str, str, str], str] = {}
+    result: dict[tuple[str, str, str, str], str] = {}
     for identity, key in base_keys.items():
         if counts[key] == 1:
             result[identity] = key
@@ -48,9 +48,9 @@ def build_operation_key_map(operations: list[OpenApiOperation]) -> dict[tuple[st
     return result
 
 
-def operation_identity(operation: OpenApiOperation) -> tuple[str, str, str]:
+def operation_identity(operation: OpenApiOperation) -> tuple[str, str, str, str]:
     """Return the stable identity used by operation key maps."""
-    return (operation.operation_id, operation.method, operation.path)
+    return (operation.source_id, operation.operation_id, operation.method, operation.path)
 
 
 def operation_key(operation: OpenApiOperation) -> str:

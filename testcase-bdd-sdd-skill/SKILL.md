@@ -1,225 +1,119 @@
 ---
 name: testcase-bdd-sdd
-description: Use when the user wants to analyze a product requirement or software requirement, choose appropriate test case design methods, and generate BDD/Gherkin test cases in an SDD-like structured format. Covers equivalence partitioning, boundary value analysis, decision tables, state transition, scenario testing, pairwise/orthogonal combinations, error guessing, traceability, and coverage review.
+description: 分析产品或软件需求，依据需求证据选择测试设计方法，并产出具备稳定追溯关系和明确可观测范围的设计态 BDD/Gherkin。
 ---
 
-# Test Case BDD SDD Skill
+# 测试用例 BDD SDD Skill
 
-## Purpose
+## 用途
 
-Use this skill to turn an input requirement into a structured test design document that:
+将需求证据转化为可评审的测试设计文档。本 Skill 只负责业务测试设计，不创建执行 Binding、API Case、Dataset、HTTP 请求或报告。
 
-1. Identifies requirement characteristics.
-2. Selects suitable test case design methods.
-3. Explains why each method is selected.
-4. Generates design-state business Gherkin test cases.
-5. Preserves traceability from requirement point to a stable scenario ID and later Binding review.
+所有正式源材料和项目生成物都必须位于 AutoTestMart 框架仓库之外。不得把需求图片、业务 Feature、OpenAPI 文件、凭据或生成的 YAML 复制进框架项目。
 
-The output should follow an SDD-like structure: background, scope, input/output, analysis, design method selection, BDD cases, coverage matrix, risks, and review checklist.
+## 必需输出
 
-## Workflow
+使用 `assets/output-template.md`，并包含：
 
-### 1. Normalize the Requirement
+1. 需求概述与范围。
+2. 提取出的参与者、前置条件、输入、规则、状态、依赖和验收标准。
+3. 需求特征分析。
+4. 有需求证据支撑的测试设计方法选择。
+5. 设计态 Gherkin。
+6. 需求到 Scenario 的覆盖矩阵。
+7. 风险、假设和待确认问题。
+8. 评审清单。
 
-Extract:
+## 工作流程
 
-- Feature name
-- Actors / roles
-- Business goal
-- Preconditions
-- Main flow
-- Alternative flows
-- Exception flows
-- Inputs and constraints
-- Business rules
-- State transitions
-- Data dependencies
-- External systems
-- Acceptance criteria
-- Ambiguous or missing information
+### 1. 归一化需求证据
 
-If the requirement is incomplete, do not block. Mark assumptions and unknowns explicitly.
+只提取有材料支撑的事实：
 
-### 2. Classify Requirement Features
+- 业务目标和参与者；
+- 触发条件、前置条件、主流程、备选流程和失败流程；
+- 输入约束和边界规则；
+- 条件组合和优先级；
+- 状态流转和权限；
+- 外部依赖和一致性预期；
+- 验收标准；
+- 歧义、矛盾或缺失信息。
 
-Use this classification before selecting methods:
+不得静默编造规则。推断必须标记为假设，缺失事实必须列为待确认问题。
 
-| Requirement feature | Signal words / patterns |
-| --- | --- |
-| Input validation | field, parameter, required, optional, format, length, range |
-| Boundary constraint | min, max, greater than, less than, amount, date, quantity |
-| Condition combination | if, when, only if, all/any conditions, eligibility, approval |
-| Business workflow | submit, approve, pay, refund, cancel, process |
-| State lifecycle | status, transition, pending, approved, rejected, completed |
-| Multi-parameter combination | role, channel, region, device, payment method, configuration |
-| High-risk exception | timeout, retry, duplicate submit, concurrency, callback, rollback |
-| Unclear requirement | vague wording, missing expected result, missing rule source |
+### 2. 根据证据选择方法
 
-### 3. Select Test Design Methods
+需要进行详细选择时，读取 `references/method-selection.md`。
 
-Read `references/method-selection.md` when detailed method selection is needed.
-
-Default mapping:
-
-| Feature | Primary methods | Supplementary methods |
+| 需求信号 | 主要方法 | 常用补充方法 |
 | --- | --- | --- |
-| Input validation | Equivalence Partitioning | Boundary Value, Error Guessing |
-| Range / amount / date | Boundary Value | Equivalence Partitioning |
-| Multi-condition rules | Decision Table | Cause-Effect Graph, Boundary Value |
-| End-to-end business flow | Scenario Testing | Error Guessing |
-| State lifecycle | State Transition | Decision Table |
-| Many parameter combinations | Pairwise / Orthogonal Array | Risk-based extra cases |
-| Historical defects / risky logic | Error Guessing | Exploratory Testing |
-| Code branch / algorithm | White-box coverage | Unit tests |
+| 必填/选填/格式/类别 | 等价类划分（Equivalence Partitioning） | 边界值分析、错误推测 |
+| 最小值/最大值/范围/日期/长度 | 边界值分析（Boundary Value Analysis） | 等价类划分 |
+| 多个条件共同决定一个结果 | 判定表（Decision Table） | 因果关系分析 |
+| 多步骤业务流程 | 场景法（Scenario Testing） | 错误推测 |
+| 状态生命周期 | 状态迁移法（State Transition Testing） | 判定表 |
+| 大量参数组合 | 成对组合/正交法（Pairwise/Orthogonal） | 基于风险的用例 |
+| 重复/超时/并发/回调 | 错误推测（Error Guessing） | 场景法/状态迁移法 |
 
-Prefer method combinations. Most business requirements need:
+只使用能够由需求证据说明必要性的测试方法。
+
+### 3. 设计 Gherkin
+
+精确协议见 `references/bdd-gherkin.md`。
+
+强制规则：
+
+- 每个 Scenario 必须有一个全局唯一且稳定的 `@SCN-*` tag。
+- 每个 Scenario 必须且只能有一个 scope tag：`@api`、`@api-indirect`、`@e2e-pending` 或 `@unresolved`。
+- API 与 UI/设备可观测结果必须拆成不同 Scenario。
+- 一个 Scenario 只验证一个业务行为。
+- 预期结果必须是可观察的业务结果。
+- 只有同一行为需要通过多组有意义的示例验证时，才使用 Scenario Outline。
+- Rule、Background、DocString 和 DataTable 仅在能提升业务可读性时使用。
+
+设计态输出禁止包含：
+
+- `source_id`、operationId、method、URL 或 path；
+- `case_id`、`dataset_id`、生成文件路径或执行序号；
+- JSONPath、HTTP 状态断言、通用执行步骤或 OpenAPI schema 步骤；
+- 凭据、token、客户数据或环境特定值；
+- 把 Template 生成的脚手架描述为已经确认的需求理解。
+
+这些信息属于下游 OpenAPI 资产生成、人工评审 Binding、编译和执行阶段。
+
+### 4. 划分可观测范围
+
+| Scope | 使用条件 | 下游行为 |
+| --- | --- | --- |
+| `@api` | 单个 API 响应可以直接证明业务结果 | 可进入人工评审的 API Binding |
+| `@api-indirect` | 需要 API 序列或后续查询才能证明结果 | 可进入多操作 Binding |
+| `@e2e-pending` | 只有 UI/设备行为可以证明结果 | 保留给独立 E2E 层处理 |
+| `@unresolved` | 结果或可观测边界不明确 | 阻止正式 API 编译 |
+
+不得把 UI 预期转换成 API 预期。应拆分 Scenario，并通过 Requirement ID 和 Scenario ID 保持追溯关系。
+
+### 5. 评审覆盖
+
+检查：
+
+- 每条显式规则是否映射到一个或多个 Scenario ID；
+- 适用时是否覆盖正向、反向、边界、状态、权限和依赖风险；
+- 是否不存在带多个 scope tag 的 Scenario；
+- 是否不存在混合 API 与 UI 结果的 Scenario；
+- 设计态 Gherkin 是否没有泄漏执行层标识；
+- 未解决事实是否清晰可见，且没有被报告为已覆盖或已通过。
+
+## 框架交接
+
+下游 AutoTestMart-v2 流程为：
 
 ```text
-Scenario Testing + Decision Table + Equivalence Partitioning + Boundary Value + State Transition + Error Guessing
+已评审的设计态 Gherkin
+  → candidate Binding
+  → 具备完整 operation identity 的人工确认 operations
+  → Case/Dataset 校验
+  → 编译后的可执行 Feature
+  → 执行与严格报告
 ```
 
-Only include methods that match actual requirement features.
-
-### 4. Generate BDD Cases
-
-Read `references/bdd-gherkin.md` when exact BDD formatting is needed.
-
-Rules:
-
-- Use `Feature`, `Rule`, `Scenario`, `Scenario Outline`, `Examples`.
-- Use clear `Given / When / Then / And`.
-- One scenario should verify one business behavior.
-- Use `Scenario Outline` for equivalent classes, boundaries, and repeated data variations.
-- Treat the Gherkin as the test-design source of truth, not as an executable API Feature.
-- Give every scenario one unique and stable ID tag such as `@SCN-SEARCH-001`.
-- Give every scenario exactly one observability-scope tag:
-  - `@api`: the business outcome is directly observable from an API response.
-  - `@api-indirect`: the business outcome is observable through an API sequence or a follow-up query.
-  - `@e2e-pending`: the outcome is UI/device-only and must wait for a future E2E layer.
-  - `@unresolved`: the observability boundary or expected result is not yet clear.
-- Split API and UI observations into separate scenarios. A scenario must never mix both scopes.
-- Use tags for traceability and method origin, for example:
-  - `@SCN-SEARCH-001`
-  - `@REQ-001`
-  - `@api`
-  - `@equivalence`
-  - `@boundary`
-  - `@decision-table`
-  - `@state-transition`
-  - `@error-guessing`
-  - `@happy-path`
-  - `@negative`
-- Do not invent business rules silently. If assumptions are needed, put them in `Assumptions`.
-- Expected results must be observable.
-- Do not output execution-binding details: `case_id`, `dataset_id`, URLs, HTTP methods, operation IDs, JSONPath expressions, generic execution steps, or generated case file paths.
-- Do not claim a scenario is executable or passed. API execution is enabled only after a separate Scenario Binding is reviewed and marked `confirmed`.
-- `@e2e-pending` means retained for future E2E automation; it is neither passed nor failed in the API stage.
-
-### 5. Produce SDD-like Output
-
-Use this output structure unless the user requests another format:
-
-```markdown
-# 测试用例生成设计文档
-
-## 1. 需求概述
-## 2. 测试范围
-## 3. 需求要素抽取
-## 4. 需求特征分析
-## 5. 测试设计方法选择
-## 6. BDD 测试用例
-## 7. 覆盖矩阵
-## 8. 风险、假设与待确认项
-## 9. 评审清单
-```
-
-### Section Requirements
-
-#### 1. 需求概述
-
-Summarize feature, user goal, and business value.
-
-#### 2. 测试范围
-
-Split into:
-
-- In scope
-- Out of scope
-- Not enough information
-
-#### 3. 需求要素抽取
-
-Use a table:
-
-| Element | Extracted content |
-| --- | --- |
-| Actor |  |
-| Trigger |  |
-| Preconditions |  |
-| Inputs |  |
-| Business rules |  |
-| States |  |
-| External dependencies |  |
-| Acceptance criteria |  |
-
-#### 4. 需求特征分析
-
-Use a table:
-
-| Requirement feature | Evidence from requirement | Testing implication |
-| --- | --- | --- |
-
-#### 5. 测试设计方法选择
-
-Use a table:
-
-| Method | Why selected | What it covers | Output type |
-| --- | --- | --- | --- |
-
-#### 6. BDD 测试用例
-
-Generate Gherkin.
-
-#### 7. 覆盖矩阵
-
-Use a table:
-
-| Requirement / rule | Design method | Scenario ID | Scope | Binding status | Coverage status |
-| --- | --- | --- | --- | --- | --- |
-
-For newly generated designs, use `not_created` as the Binding status. Binding candidates and confirmation belong to the downstream framework, not to this skill.
-
-#### 8. 风险、假设与待确认项
-
-List:
-
-- Assumptions
-- Ambiguities
-- High-risk scenarios
-- Missing rules
-
-#### 9. 评审清单
-
-Include:
-
-- Every explicit requirement has at least one scenario.
-- Boundary values are covered where ranges exist.
-- Positive and negative cases are both covered.
-- Business rules are traceable.
-- State transitions include valid and invalid transitions.
-- Repeated submissions, timeout, and concurrency are considered where relevant.
-- Every scenario has one stable scenario ID and exactly one scope.
-- API/UI mixed observations have been split into separate scenarios.
-- BDD outcomes are observable without leaking execution-binding details.
-- `@e2e-pending` scenarios are retained without being counted as passed or failed.
-
-## Quality Bar
-
-The output is acceptable only if:
-
-- Method selection is justified by requirement evidence.
-- BDD cases are not generic.
-- Each scenario has clear expected behavior.
-- Coverage matrix links requirements to stable scenario IDs, scope, and later Binding status.
-- Unclear areas are marked instead of silently guessed.
-- The output remains a design artifact and contains no case, dataset, URL, JSONPath, or generic execution-step protocol.
+本 Skill 在生成 candidate Binding 之前结束。它可以指出流程需要 OpenAPI、外部数据或环境信息，但不得伪造这些资产。

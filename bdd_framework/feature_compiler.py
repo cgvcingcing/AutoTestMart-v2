@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
-import re
 from typing import Any
 
 from bdd_framework.assertion_classifier import API_INDIRECT_SCOPE, API_SCOPE, E2E_PENDING_SCOPE
+from bdd_framework.case_loader import find_case, get_dataset_asset_for_case
+from bdd_framework.domain import BoundOperation, OpenApiOperationIdentity
+from bdd_framework.example_expansion import expand_for_examples, find_placeholders
 from bdd_framework.generation_manifest import record_generated
+from bdd_framework.openapi_index import build_operation_index
 from bdd_framework.scenario_binding import load_binding_documents
 
 
@@ -32,6 +36,7 @@ def compile_bindings(
 ) -> CompilationResult:
     """Compile only confirmed API bindings; never translate UI assertions to API assertions."""
     documents = load_binding_documents(binding_dir)
+    operation_identities = {operation.identity.key for operation in build_operation_index()}
     blockers: list[str] = []
     skipped: list[str] = []
     compiled_documents: list[tuple[Path, dict[str, Any], list[dict[str, Any]]]] = []
@@ -52,7 +57,7 @@ def compile_bindings(
             if status != "confirmed":
                 blockers.append(f"{scenario_id}: binding_status={status}")
                 continue
-            _validate_confirmed_binding(binding, binding_path)
+            _validate_confirmed_binding(binding, binding_path, operation_identities)
             confirmed.append(binding)
         if confirmed:
             compiled_documents.append((binding_path, document, confirmed))
@@ -93,7 +98,7 @@ def _compile_scenario(binding: dict[str, Any]) -> list[str]:
     tags.extend(f"@{item}" for item in (binding.get("requirement", {}) or {}).get("requirement_ids", []))
     examples = binding.get("examples", []) or []
     step_lines = _compile_operations(binding.get("operations", []))
-    placeholders = _placeholders("\n".join(step_lines))
+    placeholders = find_placeholders("\n".join(step_lines))
     if examples and not placeholders:
         raise BindingCompilationError(f"{scenario_id}: examples 未被 case_id/dataset/assertion 占位符引用")
     if placeholders:
@@ -117,17 +122,34 @@ def _compile_operations(operations: list[dict[str, Any]]) -> list[str]:
     ordered = sorted(enumerate(operations), key=lambda item: (item[1].get("sequence", item[0] + 1), item[0]))
     lines: list[str] = []
     for _, operation in ordered:
+        before_mutations = [
+            item for item in operation.get("database_mutations", []) or []
+            if item.get("phase", "after") == "before"
+        ]
+        after_mutations = [
+            item for item in operation.get("database_mutations", []) or []
+            if item.get("phase", "after") == "after"
+        ]
+        for mutation in before_mutations:
+            lines.extend(_compile_database_mutation(mutation))
         case_id = str(operation["case_id"])
         dataset_id = operation.get("dataset_id")
         if dataset_id:
-            lines.append(f'当 使用数据集 "{_quoted(dataset_id)}" 执行接口用例 "{_quoted(case_id)}"')
+            lines.append(
+                f'当 使用数据集 "{_quoted(dataset_id)}"、操作序号 {operation["sequence"]} '
+                f'执行接口用例 "{_quoted(case_id)}"'
+            )
         else:
-            lines.append(f'当 执行接口用例 "{_quoted(case_id)}"')
+            lines.append(f'当 执行接口用例 "{_quoted(case_id)}"，操作序号 {operation["sequence"]}')
 
         detail_lines = [_compile_assertion(item) for item in operation.get("assertions", []) or []]
         detail_lines.extend(_compile_extract(item) for item in operation.get("extracts", []) or [])
+        for database_assertion in operation.get("database_assertions", []) or []:
+            detail_lines.extend(_compile_database_assertion(database_assertion))
         for index, detail in enumerate(detail_lines):
             lines.append(("那么 " if index == 0 else "并且 ") + detail)
+        for mutation in after_mutations:
+            lines.extend(_compile_database_mutation(mutation))
     return lines
 
 
@@ -141,7 +163,7 @@ def _compile_assertion(assertion: dict[str, Any]) -> str:
             f'应等于 "{_quoted(assertion.get("expected", ""))}"'
         )
     if assertion_type == "schema":
-        return "响应体应符合 OpenAPI schema"
+        return "响应应符合 OpenAPI operation"
     raise BindingCompilationError(f"不支持的 assertion.type：{assertion_type}")
 
 
@@ -154,14 +176,89 @@ def _compile_extract(extract: dict[str, Any]) -> str:
     return f'保存响应字段 "{jsonpath}" 为 "{parameter}"'
 
 
-def _validate_confirmed_binding(binding: dict[str, Any], path: Path) -> None:
+def _compile_database_assertion(spec: dict[str, Any]) -> list[str]:
+    query_id = _quoted(spec.get("query_id", ""))
+    parameters = _single_quoted_json(spec.get("parameters", {}) or {})
+    assertion = spec.get("assertion", {}) or {}
+    eventually = spec.get("eventually")
+    lines: list[str] = []
+    if eventually:
+        timeout = _number(eventually.get("timeout_seconds", 60))
+        interval = _number(eventually.get("interval_seconds", 2))
+        target = _compile_database_assertion_target(assertion)
+        lines.append(
+            f'在 {timeout} 秒内每 {interval} 秒轮询数据库命名查询 "{query_id}"，'
+            f"参数为 '{parameters}'，直到{target}"
+        )
+    else:
+        lines.append(f'执行数据库命名查询 "{query_id}"，参数为 \'{parameters}\'')
+        lines.append(_compile_database_assertion_result(assertion))
+    for extract in spec.get("extracts", []) or []:
+        jsonpath = _quoted(extract.get("jsonpath", ""))
+        parameter = _quoted(extract.get("parameter", extract.get("param", "")))
+        lines.append(f'保存数据库查询字段 "{jsonpath}" 为 "{parameter}"')
+    return lines
+
+
+def _compile_database_mutation(spec: dict[str, Any]) -> list[str]:
+    mutation_id = _quoted(spec.get("mutation_id", ""))
+    parameters = _single_quoted_json(spec.get("parameters", {}) or {})
+    assertion = spec.get("assertion", {}) or {}
+    return [
+        f'当 执行数据库命名变更 "{mutation_id}"，参数为 \'{parameters}\'',
+        f'那么 数据库变更影响行数应 {assertion.get("operator", "==")} {assertion.get("expected")}',
+    ]
+
+
+def _compile_database_assertion_target(assertion: dict[str, Any]) -> str:
+    assertion_type = assertion.get("type")
+    if assertion_type == "row_count":
+        return f'行数 {assertion.get("operator", "==")} {assertion.get("expected")}'
+    if assertion_type == "jsonpath_equals":
+        expected = _single_quoted_json(assertion.get("expected"))
+        return f'字段 "{_quoted(assertion.get("jsonpath", ""))}" 等于 JSON \'{expected}\''
+    raise BindingCompilationError(f"不支持的 database assertion.type：{assertion_type}")
+
+
+def _compile_database_assertion_result(assertion: dict[str, Any]) -> str:
+    assertion_type = assertion.get("type")
+    if assertion_type == "row_count":
+        return f'数据库查询行数应 {assertion.get("operator", "==")} {assertion.get("expected")}'
+    if assertion_type == "jsonpath_equals":
+        expected = _single_quoted_json(assertion.get("expected"))
+        return (
+            f'数据库查询字段 "{_quoted(assertion.get("jsonpath", ""))}" '
+            f"应等于 JSON '{expected}'"
+        )
+    raise BindingCompilationError(f"不支持的 database assertion.type：{assertion_type}")
+
+
+def _validate_confirmed_binding(binding: dict[str, Any], path: Path, operation_identities: set[str]) -> None:
     scenario_id = (binding.get("scenario", {}) or {}).get("scenario_id", "<unknown>")
+    review = binding.get("review", {}) or {}
+    if not all(str(review.get(key, "")).strip() for key in ("confirmed_by", "confirmed_at", "notes")):
+        raise BindingCompilationError(f"{path}: confirmed Binding {scenario_id} 缺少完整人工审核信息")
     operations = binding.get("operations", []) or []
     if not operations:
         raise BindingCompilationError(f"{path}: confirmed Binding {scenario_id} 缺少 operations")
+    examples = binding.get("examples", []) or []
     for index, operation in enumerate(operations):
         if not isinstance(operation, dict) or not operation.get("case_id"):
             raise BindingCompilationError(f"{path}: {scenario_id}.operations[{index}] 缺少 case_id")
+        operation_placeholders = find_placeholders(operation)
+        if operation_placeholders:
+            _validate_examples(scenario_id, examples, operation_placeholders)
+            resolved_operations = expand_for_examples(operation, examples)
+        else:
+            resolved_operations = [(operation, None)]
+        for resolved_operation, row_index in resolved_operations:
+            try:
+                _validate_operation_assets(resolved_operation, operation_identities)
+            except Exception as exc:
+                row_suffix = f".examples[{row_index}]" if row_index is not None else ""
+                raise BindingCompilationError(
+                    f"{path}: {scenario_id}.operations[{index}]{row_suffix} 资产校验失败：{exc}"
+                ) from exc
         for assertion in operation.get("assertions", []) or []:
             if not isinstance(assertion, dict):
                 raise BindingCompilationError(f"{path}: {scenario_id} assertion 必须为对象")
@@ -171,6 +268,28 @@ def _validate_confirmed_binding(binding: dict[str, Any], path: Path) -> None:
                 extract.get("parameter") or extract.get("param")
             ):
                 raise BindingCompilationError(f"{path}: {scenario_id} extract 缺少 jsonpath/parameter")
+        for database_assertion in operation.get("database_assertions", []) or []:
+            if not isinstance(database_assertion, dict):
+                raise BindingCompilationError(f"{path}: {scenario_id} database_assertion 必须为对象")
+            _compile_database_assertion(database_assertion)
+        for database_mutation in operation.get("database_mutations", []) or []:
+            if not isinstance(database_mutation, dict):
+                raise BindingCompilationError(f"{path}: {scenario_id} database_mutation 必须为对象")
+            _compile_database_mutation(database_mutation)
+
+
+def _validate_operation_assets(operation: dict[str, Any], operation_identities: set[str]) -> None:
+    bound = BoundOperation.model_validate(operation)
+    if bound.identity.key not in operation_identities:
+        raise BindingCompilationError(f"不存在 OpenAPI operation：{bound.identity.key}")
+    case, _ = find_case(str(operation["case_id"]))
+    case_identity = OpenApiOperationIdentity.model_validate(case.get("openapi", {}))
+    if case_identity != bound.identity:
+        raise BindingCompilationError(
+            f"Binding operation {bound.identity.key} 与 case {bound.case_id} 的 operation 不一致"
+        )
+    if operation.get("dataset_id"):
+        get_dataset_asset_for_case(str(operation["dataset_id"]), case)
 
 
 def _validate_examples(scenario_id: str, examples: list[dict[str, Any]], placeholders: set[str]) -> None:
@@ -184,12 +303,17 @@ def _validate_examples(scenario_id: str, examples: list[dict[str, Any]], placeho
             raise BindingCompilationError(f"{scenario_id}: examples[{index}] 缺少列 {sorted(missing)}")
 
 
-def _placeholders(text: str) -> set[str]:
-    return set(re.findall(r"<([A-Za-z0-9_\u4e00-\u9fff.-]+)>", text))
-
-
 def _quoted(value: Any) -> str:
     return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def _single_quoted_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("'", "\\u0027")
+
+
+def _number(value: Any) -> str:
+    number = float(value)
+    return str(int(number)) if number.is_integer() else str(number)
 
 
 def _table_cell(value: Any) -> str:

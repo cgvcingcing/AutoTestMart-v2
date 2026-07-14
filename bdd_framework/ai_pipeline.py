@@ -1,93 +1,158 @@
-"""Pluggable AI artifact generation pipeline.
+"""Pluggable, structured AI artifact generation with a deterministic scaffold provider."""
 
-The default implementation is deterministic and template-based so the project
-can run without external model credentials. A future model provider can replace
-these functions while keeping the same file contracts.
-"""
+from __future__ import annotations
 
+from hashlib import sha256
+import os
 from pathlib import Path
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from bdd_framework.artifact_config import ai_provider_config
+
+
+class ArtifactDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft_id: str
+    artifact_type: Literal["clarification", "prd", "bdd"]
+    provider: str
+    source_hash: str
+    scaffold: bool
+    content: str = Field(min_length=1)
+
+
+class ArtifactProvider(Protocol):
+    name: str
+    def generate(self, artifact_type: str, source: str, context: str = "") -> str: ...
+
+
+class TemplateArtifactProvider:
+    name = "template"
+
+    def generate(self, artifact_type: str, source: str, context: str = "") -> str:
+        if artifact_type == "clarification":
+            return _clarification_scaffold(source)
+        if artifact_type == "prd":
+            return _prd_scaffold(source, context)
+        if artifact_type == "bdd":
+            return _bdd_scaffold(source)
+        raise ValueError(f"不支持的 artifact_type：{artifact_type}")
+
+
+class LiteLlmArtifactProvider:
+    name = "litellm"
+
+    def __init__(self, config: dict):
+        try:
+            from litellm import completion
+        except ImportError as exc:
+            raise RuntimeError("ai.provider=litellm 需要安装可选依赖：pip install 'autotestmart[ai]'") from exc
+        self._completion = completion
+        self.config = config
+
+    def generate(self, artifact_type: str, source: str, context: str = "") -> str:
+        key_name = self.config.get("api_key_env")
+        api_key = os.environ.get(key_name) if key_name else None
+        if key_name and not api_key:
+            raise RuntimeError(f"未设置 AI 密钥环境变量：{key_name}")
+        response = self._completion(
+            model=self.config["model"],
+            api_key=api_key,
+            api_base=self.config.get("api_base"),
+            timeout=self.config.get("timeout_seconds", 60),
+            messages=[
+                {"role": "system", "content": "生成可审查的中文测试工程草稿，不伪造需求事实；未知项必须明确标记待确认。"},
+                {"role": "user", "content": f"artifact_type={artifact_type}\ncontext:\n{context}\nsource:\n{source}"},
+            ],
+        )
+        return str(response.choices[0].message.content or "").strip()
+
+
+def _provider() -> ArtifactProvider:
+    config = ai_provider_config()
+    return LiteLlmArtifactProvider(config) if config.get("provider") == "litellm" else TemplateArtifactProvider()
+
+
+def _draft(artifact_type: str, source: str, context: str = "") -> ArtifactDraft:
+    provider = _provider()
+    source_hash = sha256((source + "\0" + context).encode("utf-8")).hexdigest()
+    return ArtifactDraft(
+        draft_id=f"{artifact_type}-{source_hash[:16]}", artifact_type=artifact_type,
+        provider=provider.name, source_hash=source_hash, scaffold=provider.name == "template",
+        content=provider.generate(artifact_type, source, context),
+    )
+
+
+def _write(draft: ArtifactDraft, output_path: Path) -> Path:
+    header = (
+        f"<!-- draft_id: {draft.draft_id}; provider: {draft.provider}; "
+        f"source_hash: {draft.source_hash}; scaffold: {str(draft.scaffold).lower()} -->\n"
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(header + draft.content.rstrip() + "\n", encoding="utf-8")
+    return output_path
 
 
 def generate_clarification(raw_path: Path, output_path: Path) -> Path:
-    """Generate clarification questions from a raw requirement document."""
-    raw_text = raw_path.read_text(encoding="utf-8")
-    content = f"""# 待澄清需求点
-
-## 输入材料
-
-`{raw_path}`
-
-## 自动识别摘要
-
-{raw_text[:1000]}
-
-## 待澄清问题
-
-- 业务目标是否明确？
-- 目标用户和触发场景是什么？
-- 涉及哪些 OpenAPI 接口？
-- 有哪些必填字段、边界值和异常规则？
-- 测试数据来源是数据库、本地固定数据还是接口返回？
-- 鉴权方式、base_url、测试账号是否已提供？
-- 哪些场景必须真实执行，是否有依赖前置数据？
-"""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(content, encoding="utf-8")
-    return output_path
+    return _write(_draft("clarification", raw_path.read_text(encoding="utf-8")), output_path)
 
 
 def generate_prd(raw_path: Path, clarification_path: Path, output_path: Path) -> Path:
-    """Generate a normalized PRD draft from raw requirements and clarifications."""
-    raw_text = raw_path.read_text(encoding="utf-8")
     clarification = clarification_path.read_text(encoding="utf-8") if clarification_path.exists() else ""
-    content = f"""# 范式 PRD 草稿
-
-## 1. 输入来源
-
-- 原始需求：`{raw_path}`
-- 澄清问题：`{clarification_path}`
-
-## 2. 背景与目标
-
-{raw_text[:800]}
-
-## 3. 待确认项
-
-{clarification[:800]}
-
-## 4. 测试设计与自动化约束
-
-- 测试用例 Skill 输出设计态业务 Gherkin，不直接引用 case_id、dataset_id 或通用执行步骤。
-- 每个场景必须有稳定 `@SCN-...` 标签，并按 `@api`、`@api-indirect`、`@e2e-pending`、`@unresolved` 标注可观测范围。
-- OpenAPI、环境配置和数据源均由外置工作区配置提供。
-- 设计态场景需经过人工确认 Binding 后，才能编译为接口自动化执行 Feature。
-
-## 5. 验收标准
-
-| 编号 | Given | When | Then |
-| --- | --- | --- | --- |
-| AC-001 | 已提供 OpenAPI 和真实环境配置 | 执行自动化测试 | 生成 Allure 与质量覆盖报告 |
-"""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(content, encoding="utf-8")
-    return output_path
+    return _write(_draft("prd", raw_path.read_text(encoding="utf-8"), clarification), output_path)
 
 
 def generate_bdd(prd_path: Path, output_path: Path) -> Path:
-    """Generate a design-state BDD scaffold, not an executable API Feature."""
-    content = f"""# language: zh-CN
-@ai-generated @design-bdd @unresolved
-功能: 根据范式 PRD 生成的业务测试设计草稿
-  为了验证 PRD 中定义的业务行为
-  作为业务测试设计者
-  我希望先描述业务前置、动作和可观测结果，再建立接口 Binding
+    return _write(_draft("bdd", prd_path.read_text(encoding="utf-8")), output_path)
 
-  @SCN-DRAFT-001 @REQ-DRAFT-001 @unresolved @scenario
-  场景: 待测试用例 Skill 根据范式 PRD 细化的业务行为
-    假如 已确认业务前置条件
-    当 业务参与者执行目标动作
-    那么 系统应产生可观察且待确认的业务结果
+
+def _clarification_scaffold(source: str) -> str:
+    return f"""# 待澄清需求点（模板脚手架）
+
+## 完整输入材料
+
+{source}
+
+## 待确认问题
+
+- 业务目标、参与者和触发条件是什么？
+- 成功、失败、边界及权限规则是什么？
+- 哪些结果可由 API 直接观测，哪些需要端到端验证？
+- OpenAPI、环境、鉴权和外置数据源是否齐备？
 """
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(content, encoding="utf-8")
-    return output_path
+
+
+def _prd_scaffold(source: str, clarification: str) -> str:
+    return f"""# 范式 PRD 草稿（模板脚手架）
+
+## 原始需求全文
+
+{source}
+
+## 澄清记录全文
+
+{clarification or '尚未提供，以下内容不得视为已确认需求。'}
+
+## 待人工结构化
+
+- 背景与目标
+- 参与者、前置条件与业务流程
+- 业务规则、异常和边界
+- 验收标准与可观测范围
+"""
+
+
+def _bdd_scaffold(source: str) -> str:
+    digest = sha256(source.encode("utf-8")).hexdigest()[:10].upper()
+    return f"""# language: zh-CN
+# 来源 PRD 全文保留在上游资产；本文件是未确认脚手架，不是可执行 Feature。
+@ai-generated @template-scaffold @design-bdd @unresolved
+功能: 根据 PRD 生成的业务测试设计草稿
+
+  @SCN-DRAFT-{digest} @REQ-DRAFT-{digest} @unresolved
+  场景: 待测试设计者依据 PRD 细化业务行为
+    假如 已从 PRD 确认业务前置条件
+    当 业务参与者执行已确认动作
+    那么 系统应产生可观察且已确认的业务结果
+"""

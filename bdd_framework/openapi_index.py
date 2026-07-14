@@ -1,20 +1,36 @@
-"""OpenAPI loading and lightweight operation indexing."""
+"""Validated OpenAPI loading and globally unambiguous operation indexing."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from openapi_spec_validator import validate
+
 from bdd_framework.artifact_config import openapi_input_paths
-from bdd_framework.paths import OPENAPI_DIR
+from bdd_framework.domain import (
+    OpenApiOperationIdentity,
+    stable_generated_operation_id,
+    stable_source_id,
+)
+from bdd_framework.workspace_config import load_workspace_config
 from bdd_framework.yaml_utils import load_yaml
 
 
-@dataclass
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+
+
+class OpenApiIndexError(ValueError):
+    """Raised when OpenAPI operations cannot be identified without ambiguity."""
+
+
+@dataclass(frozen=True)
 class OpenApiOperation:
-    """A flattened OpenAPI operation."""
+    """A flattened, source-qualified OpenAPI operation."""
 
     openapi_file: str
+    source_id: str
     spec: dict[str, Any]
     operation_id: str
     method: str
@@ -24,12 +40,24 @@ class OpenApiOperation:
     description: str
     parameters: list[dict[str, Any]]
     request_schema: dict[str, Any]
+    request_media_type: str
+    request_content: dict[str, Any]
     response_schema: dict[str, Any]
+    response_media_type: str
     responses: dict[str, Any]
 
+    @property
+    def identity(self) -> OpenApiOperationIdentity:
+        return OpenApiOperationIdentity(
+            source_id=self.source_id,
+            operation_id=self.operation_id,
+            method=self.method,
+            path=self.path,
+        )
+
     def searchable_text(self) -> str:
-        """Return lower-cased text used for simple matching."""
         parts = [
+            self.source_id,
             self.operation_id,
             self.method,
             self.path,
@@ -41,6 +69,7 @@ class OpenApiOperation:
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "source_id": self.source_id,
             "openapi_file": self.openapi_file,
             "operation_id": self.operation_id,
             "method": self.method,
@@ -51,89 +80,269 @@ class OpenApiOperation:
         }
 
 
-def load_openapi_documents(directory: Path = OPENAPI_DIR) -> list[tuple[Path, dict[str, Any]]]:
-    """Load and validate OpenAPI documents."""
-    docs: list[tuple[Path, dict[str, Any]]] = []
+def load_openapi_documents(directory: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """Load and validate every OpenAPI document below one declared directory."""
     if not directory.exists():
-        return docs
-
-    for path in sorted(list(directory.glob("*.yaml")) + list(directory.glob("*.yml")) + list(directory.glob("*.json"))):
-        spec = load_yaml(path)
-        validate(spec)
-        docs.append((path, spec))
-    return docs
+        return []
+    paths = sorted(
+        item
+        for item in directory.rglob("*")
+        if item.is_file() and item.suffix.lower() in {".yaml", ".yml", ".json"}
+    )
+    return [_load_document(path) for path in paths]
 
 
 def load_configured_openapi_documents() -> list[tuple[Path, dict[str, Any]]]:
-    """Load OpenAPI documents from configured file or directory paths."""
+    """Load OpenAPI documents exclusively from configured external inputs."""
     docs: list[tuple[Path, dict[str, Any]]] = []
+    seen: set[Path] = set()
     for path in openapi_input_paths():
-        if path.is_dir():
-            docs.extend(load_openapi_documents(path))
-            continue
-        if not path.exists():
-            raise FileNotFoundError(f"OpenAPI 输入不存在：{path}")
-        spec = load_yaml(path)
-        validate(spec)
-        docs.append((path, spec))
+        records = load_openapi_documents(path) if path.is_dir() else [_load_document(path)]
+        for record in records:
+            resolved = record[0].resolve()
+            if resolved not in seen:
+                docs.append(record)
+                seen.add(resolved)
     return docs
 
 
-def build_operation_index(directory: Path = OPENAPI_DIR) -> list[OpenApiOperation]:
-    """Build a flattened operation index from all OpenAPI specs."""
+def build_operation_index(directory: Path | None = None) -> list[OpenApiOperation]:
+    """Build a source-qualified operation index and reject duplicate identities."""
+    docs = load_configured_openapi_documents() if directory is None else load_openapi_documents(directory)
+    source_root = load_workspace_config().input_root if directory is None else directory.resolve()
     operations: list[OpenApiOperation] = []
-    docs = load_configured_openapi_documents() if directory == OPENAPI_DIR else load_openapi_documents(directory)
+    per_source_operation_ids: dict[tuple[str, str], list[OpenApiOperationIdentity]] = {}
+    full_identities: set[str] = set()
+
     for path, spec in docs:
-        paths = spec.get("paths", {})
+        source_ref = _source_reference(path, source_root)
+        source_id = stable_source_id(source_ref)
+        paths = spec.get("paths", {}) or {}
         for api_path, path_item in paths.items():
             if not isinstance(path_item, dict):
                 continue
-            for method, operation in path_item.items():
-                if method.lower() not in {"get", "post", "put", "patch", "delete", "head", "options"}:
+            for method, raw_operation in path_item.items():
+                if method.lower() not in HTTP_METHODS or not isinstance(raw_operation, dict):
                     continue
-                request_schema = _extract_request_schema(operation)
-                operations.append(
-                    OpenApiOperation(
-                        openapi_file=str(path),
-                        spec=spec,
-                        operation_id=operation.get("operationId", f"{method}_{api_path}"),
-                        method=method.upper(),
-                        path=api_path,
-                        tags=operation.get("tags", []),
-                        summary=operation.get("summary", ""),
-                        description=operation.get("description", ""),
-                        parameters=_collect_parameters(path_item, operation),
-                        request_schema=request_schema,
-                        response_schema=_extract_response_schema(operation),
-                        responses=operation.get("responses", {}),
-                    )
+                operation_id = str(raw_operation.get("operationId") or "").strip()
+                if not operation_id:
+                    operation_id = stable_generated_operation_id(source_id, method, api_path)
+                request_media_type, request_schema, request_content = _extract_request(raw_operation, spec)
+                response_media_type, response_schema = _extract_response(raw_operation, spec)
+                operation = OpenApiOperation(
+                    openapi_file=str(path.resolve()),
+                    source_id=source_id,
+                    spec=spec,
+                    operation_id=operation_id,
+                    method=method.upper(),
+                    path=api_path,
+                    tags=list(raw_operation.get("tags", []) or []),
+                    summary=str(raw_operation.get("summary", "")),
+                    description=str(raw_operation.get("description", "")),
+                    parameters=_collect_parameters(path_item, raw_operation, spec),
+                    request_schema=request_schema,
+                    request_media_type=request_media_type,
+                    request_content=request_content,
+                    response_schema=response_schema,
+                    response_media_type=response_media_type,
+                    responses=dict(raw_operation.get("responses", {}) or {}),
                 )
+                identity_key = operation.identity.key
+                if identity_key in full_identities:
+                    raise OpenApiIndexError(f"OpenAPI operation 身份重复：{identity_key}")
+                full_identities.add(identity_key)
+                per_source_operation_ids.setdefault((source_id, operation_id), []).append(operation.identity)
+                operations.append(operation)
+
+    duplicates = {
+        key: values
+        for key, values in per_source_operation_ids.items()
+        if len(values) > 1
+    }
+    if duplicates:
+        details = []
+        for (source_id, operation_id), identities in sorted(duplicates.items()):
+            locations = ", ".join(f"{item.method} {item.path}" for item in identities)
+            details.append(f"{source_id}/{operation_id}: {locations}")
+        raise OpenApiIndexError("同一 OpenAPI 来源内 operationId 必须唯一：\n- " + "\n- ".join(details))
     return operations
 
 
-def _collect_parameters(path_item: dict[str, Any], operation: dict[str, Any]) -> list[dict[str, Any]]:
-    """Collect path-level and operation-level parameters."""
+def operation_lookup(operations: Iterable[OpenApiOperation]) -> dict[str, OpenApiOperation]:
+    return {operation.identity.key: operation for operation in operations}
+
+
+def operations_by_id(
+    operations: Iterable[OpenApiOperation],
+    operation_id: str,
+    source_id: str | None = None,
+) -> list[OpenApiOperation]:
+    return [
+        operation
+        for operation in operations
+        if operation.operation_id == operation_id and (source_id is None or operation.source_id == source_id)
+    ]
+
+
+def require_operation(
+    operations: Iterable[OpenApiOperation],
+    identity: OpenApiOperationIdentity,
+) -> OpenApiOperation:
+    matches = [operation for operation in operations if operation.identity == identity]
+    if not matches:
+        raise OpenApiIndexError(f"不存在 OpenAPI operation：{identity.key}")
+    if len(matches) > 1:
+        raise OpenApiIndexError(f"OpenAPI operation 身份不唯一：{identity.key}")
+    return matches[0]
+
+
+def _load_document(path: Path) -> tuple[Path, dict[str, Any]]:
+    if not path.exists():
+        raise FileNotFoundError(f"OpenAPI 输入不存在：{path}")
+    spec = load_yaml(path)
+    if not isinstance(spec, dict):
+        raise OpenApiIndexError(f"OpenAPI 文档必须为对象：{path}")
+    validate(spec)
+    return path.resolve(), spec
+
+
+def _source_reference(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _collect_parameters(
+    path_item: dict[str, Any],
+    operation: dict[str, Any],
+    spec: dict[str, Any],
+) -> list[dict[str, Any]]:
     collected: list[dict[str, Any]] = []
-    collected.extend(path_item.get("parameters", []) or [])
-    collected.extend(operation.get("parameters", []) or [])
-    return collected
+    collected.extend(_resolve_object(item, spec) for item in (path_item.get("parameters", []) or []))
+    collected.extend(_resolve_object(item, spec) for item in (operation.get("parameters", []) or []))
+    return [item for item in collected if isinstance(item, dict)]
 
 
-def _extract_request_schema(operation: dict[str, Any]) -> dict[str, Any]:
-    content = operation.get("requestBody", {}).get("content", {})
-    for media_type in ("application/json", "application/x-www-form-urlencoded", "multipart/form-data"):
-        if media_type in content:
-            return content[media_type].get("schema", {})
-    return {}
+def _extract_request(
+    operation: dict[str, Any],
+    spec: dict[str, Any],
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    request_body = _resolve_object(operation.get("requestBody", {}) or {}, spec)
+    content = request_body.get("content", {}) if isinstance(request_body, dict) else {}
+    if not isinstance(content, dict) or not content:
+        return "", {}, {}
+    media_type = _preferred_media_type(content)
+    schema = content.get(media_type, {}).get("schema", {}) if media_type else {}
+    return media_type, resolve_schema(schema, spec), content
 
 
-def _extract_response_schema(operation: dict[str, Any]) -> dict[str, Any]:
-    responses = operation.get("responses", {})
-    for status_code in ("200", "201", "default"):
-        response = responses.get(status_code)
-        if not response:
+def _extract_response(operation: dict[str, Any], spec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    responses = operation.get("responses", {}) or {}
+    for code in _ordered_response_codes(responses):
+        response = _resolve_object(responses.get(code, {}) or {}, spec)
+        content = response.get("content", {}) if isinstance(response, dict) else {}
+        if not isinstance(content, dict) or not content:
             continue
-        content = response.get("content", {})
-        if "application/json" in content:
-            return content["application/json"].get("schema", {})
-    return {}
+        media_type = _preferred_media_type(content)
+        schema = content.get(media_type, {}).get("schema", {}) if media_type else {}
+        return media_type, resolve_schema(schema, spec)
+    return "", {}
+
+
+def _ordered_response_codes(responses: dict[str, Any]) -> list[str]:
+    def sort_key(value: Any) -> tuple[int, str]:
+        text = str(value)
+        if text.isdigit() and 200 <= int(text) < 300:
+            return (0, text)
+        if text.lower() == "default":
+            return (2, text)
+        return (1, text)
+
+    return [str(item) for item in sorted(responses, key=sort_key)]
+
+
+def _preferred_media_type(content: dict[str, Any]) -> str:
+    media_types = list(content)
+    for preferred in ("application/json", "application/x-www-form-urlencoded", "multipart/form-data"):
+        if preferred in content:
+            return preferred
+    for media_type in media_types:
+        if media_type.startswith("application/") and media_type.endswith("+json"):
+            return media_type
+    for media_type in media_types:
+        if media_type.startswith("text/"):
+            return media_type
+    return media_types[0] if media_types else ""
+
+
+def resolve_schema(
+    schema: dict[str, Any],
+    spec: dict[str, Any],
+    _ref_stack: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Resolve local references for generation only; runtime validation uses openapi-core."""
+    ref_stack = _ref_stack or frozenset()
+    ref = schema.get("$ref") if isinstance(schema, dict) else None
+    if isinstance(ref, str) and ref.startswith("#/"):
+        if ref in ref_stack:
+            return dict(schema)
+        ref_stack = ref_stack | {ref}
+    resolved = _resolve_object(schema, spec)
+    if not isinstance(resolved, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for component in resolved.get("allOf", []) or []:
+        if isinstance(component, dict):
+            result = _merge_generation_schema(result, resolve_schema(component, spec, ref_stack))
+    result = _merge_generation_schema(
+        result,
+        {key: value for key, value in resolved.items() if key != "allOf"},
+    )
+    if isinstance(result.get("properties"), dict):
+        result["properties"] = {
+            name: resolve_schema(value, spec, ref_stack) if isinstance(value, dict) else value
+            for name, value in result["properties"].items()
+        }
+    if isinstance(result.get("items"), dict):
+        result["items"] = resolve_schema(result["items"], spec, ref_stack)
+    return result
+
+
+def _merge_generation_schema(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """Merge compositional object details needed to build an explicit-value scaffold."""
+    merged = {**base, **overlay}
+    base_required = base.get("required", []) or []
+    overlay_required = overlay.get("required", []) or []
+    if base_required or overlay_required:
+        merged["required"] = list(dict.fromkeys([*base_required, *overlay_required]))
+
+    base_properties = base.get("properties", {}) or {}
+    overlay_properties = overlay.get("properties", {}) or {}
+    if isinstance(base_properties, dict) and isinstance(overlay_properties, dict) and (
+        base_properties or overlay_properties
+    ):
+        properties = dict(base_properties)
+        for name, value in overlay_properties.items():
+            current = properties.get(name)
+            if isinstance(current, dict) and isinstance(value, dict):
+                properties[name] = _merge_generation_schema(current, value)
+            else:
+                properties[name] = value
+        merged["properties"] = properties
+    return merged
+
+
+def _resolve_object(value: Any, spec: dict[str, Any]) -> Any:
+    if not isinstance(value, dict) or "$ref" not in value:
+        return value
+    ref = value["$ref"]
+    if not isinstance(ref, str) or not ref.startswith("#/"):
+        return value
+    current: Any = spec
+    for raw_part in ref[2:].split("/"):
+        part = raw_part.replace("~1", "/").replace("~0", "~")
+        current = current[part]
+    if isinstance(current, dict):
+        return {**current, **{key: item for key, item in value.items() if key != "$ref"}}
+    return current

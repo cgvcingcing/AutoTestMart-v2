@@ -1,69 +1,133 @@
 # AutoTestMart-v2
 
-AutoTestMart-v2 当前主线是“设计态业务 BDD + 可审查接口 Binding + 编译式执行”的 AI 驱动接口自动化框架。
+AutoTestMart-v2 是一个“业务资产全部外置、人工确认 Binding、按 OpenAPI operation 严格追踪”的 API BDD 自动化框架。
+
+## 架构
 
 ```text
-外置输入 + 外置配置
-  → 范式 PRD
-  → 测试用例 Skill 生成设计态业务 Gherkin
-  → 场景可观测性分类
-  → 匹配 OpenAPI 接口集
-  → 生成人工可审查 Binding
-  → 生成 case / dataset / JSONPath 断言协议
-  → 编译 Behave 通用步骤 Feature
-  → 参数化 HTTP 执行
-  → Allure + 质量覆盖报告
+逻辑层
+  Requirement / Rule / Scenario / Scope / Assertion intent
+        ↓
+物理资产层（全部位于仓库外）
+  OpenAPI → Binding → Case → Dataset → Executable Feature
+        ↓
+执行层
+  Behave → requests → openapi-core → Execution → Report / Allure
 ```
 
-核心边界：
+权威追踪链为：
 
-- 设计态业务 Gherkin 是唯一测试设计事实源。
-- 执行态 Feature 是根据 `confirmed` Binding 重新生成的编译产物。
-- UI-only 场景保留为 `e2e_pending`，当前阶段不转换为接口断言，也不计 passed/failed。
-- 正式运行只接受 `--config` 或 `AI_BDD_CONFIG` 指向的外置配置；仓库业务资产 fallback 默认禁止。
-- 仓库只保留脱敏配置示例、JSON Schema、框架测试 fixture 和实现代码，不保存真实环境配置或真实业务输入。
+```text
+scenario_id
+  → operation_sequence
+  → source_id + operation_id + method + path
+  → case_id
+  → dataset_id
+  → execution_id
+```
 
-## 目录职责
+不使用场景名、case 标题或单独的 operationId 做模糊关联。
 
-| 目录/文件 | 作用 |
-| --- | --- |
-| `bdd_framework/` | 外置工作区、场景分类、Binding、编译、执行和报告能力 |
-| `features/` | Behave 通用执行步骤与框架支持；不是正式业务设计输入目录 |
-| `scripts/` | 资产生成、Binding、编译、执行、契约测试和报告入口 |
-| `config/schema/` | 外置工作区配置 JSON Schema |
-| `config/examples/` | 可入库的脱敏配置示例 |
-| `tests/fixtures/` | 仅供 `--project-fixtures` 使用的仓库内框架测试资产 |
-| `testcase-bdd-sdd-skill/` | 设计态业务 Gherkin 的测试设计方法与输出契约 |
-| `docs/` | 运行、协议、进度和路线图 |
+## 仓库边界
 
-仓库中的 `api_specs/`、`test_data/`、`docs_prd/`、`reports/` 可保留历史资产或说明，但不再作为正式运行的隐式输入/输出 fallback。
+- 仓库只保存框架代码、配置模型与 Schema、通用规则、文档和框架测试。
+- 原始需求、图片、规范化 PRD、设计 Feature、OpenAPI、Binding、Case、Dataset、可执行 Feature、凭据、运行数据、Allure 和质量报告全部外置。
+- 四个 workspace root 必须位于仓库外，互不相同且不能相互嵌套。
+- 项目内不得创建 `venv`/`.venv`；Python 环境也必须外置。
+- `tests/` 是框架回归测试，不包含固定业务 fixture；测试通过 `tmp_path` 动态创建临时外置工作区。
+- 仓库不保留根 `features/` 或 `scripts/`；正式 Behave hooks/steps 随 `bdd_framework` wheel 打包，`autotestmart` Click CLI 是唯一正式入口。
 
-## 快速开始
+## 技术基线
+
+- Pydantic v2：配置和持久化领域契约。
+- openapi-spec-validator：OpenAPI 文档合法性。
+- openapi-core：真实请求/响应的 operation 级运行时校验。
+- gherkin-official：Rule、Background、DocString、DataTable、Scenario Outline AST。
+- requests.Session + urllib3 Retry：连接池、超时、重试、TLS、代理。
+- RapidFuzz：可解释的候选 operation 排序。
+- Click：统一 CLI。
+- Schemathesis：补充式契约测试。
+- SQLAlchemy + PyMySQL：读写分离的 MySQL 连接池和绑定参数 SQL。
+- SQLGlot + Tenacity：SQL AST 安全门禁、受控 INSERT/UPDATE/DELETE 和最终一致性轮询。
+- Template provider / 可选 LiteLLM：生成待人工评审的上游草稿。
+
+Template provider 只生成结构化脚手架，不声称理解需求，也不会绕过人工确认。
+
+## 测试设计 Skill
+
+根目录 `testcase-bdd-sdd-skill/SKILL.md` 是需求证据进入框架完整链路前的正式测试设计入口。它负责选择测试设计方法、生成可评审的设计态 Gherkin，并建立 Requirement 到稳定 Scenario ID 的追溯关系；目录名、frontmatter `name`、scope tags 和 Gherkin 关键字属于机器协议，不随中文说明变化。
+
+Skill 到框架的交接边界为：
+
+```text
+需求证据 → Skill 生成并评审设计态 Gherkin → candidate Binding → 人工确认 Binding → 编译与执行
+```
+
+## 安装
 
 ```bash
-venv/bin/pip install -r requirements-bdd.txt
-cp config/examples/ai-bdd-workspace.example.yaml /path/to/external-workspace/ai-bdd.yaml
+python3 -m venv /absolute/path/to/venvs/autotestmart-v2
+/absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install --upgrade pip
+/absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[dev]'
+```
+
+需要执行数据库查询、断言或受控数据准备/清理时，安装数据库扩展；需要运行 MySQL 容器集成测试时，再安装测试扩展：
+
+```bash
+/absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[test,database]'
+/absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[test,database,test-database]'
+```
+
+生产安装可从构建出的 wheel 安装。依赖事实源是 `pyproject.toml`，`requirements.lock` 由 pip-tools 生成。
+
+## 配置
+
+将示例复制到仓库外，再按环境修改：
+
+```bash
+cp config/examples/ai-bdd-workspace.example.yaml /absolute/path/to/workspace/ai-bdd.yaml
 export TEST_TOKEN='replace-me'
-venv/bin/python scripts/run_ai_bdd_pipeline.py --config /path/to/external-workspace/ai-bdd.yaml
+export TEST_TENANT_ID='replace-me'
 ```
 
-首次生成 Binding 时，API 场景通常为 `candidate`。人工核对并将正确映射改为 `confirmed` 后再次运行；严格模式不会把机器候选静默当成已确认映射。
+配置版本为 `2.0`；完整约束见 `config/schema/ai-bdd-workspace.schema.json`。
 
-生成上游设计资产：
+## 权威 CLI
+
+以下示例省略重复前缀：
 
 ```bash
-venv/bin/python scripts/run_ai_artifact_pipeline.py --config /path/to/external-workspace/ai-bdd.yaml
+ATM=/absolute/path/to/venvs/autotestmart-v2/bin/autotestmart
+CFG=/absolute/path/to/workspace/ai-bdd.yaml
 ```
-
-运行仓库 fixture 仅用于框架测试：
 
 ```bash
-venv/bin/python scripts/run_ai_bdd_pipeline.py --project-fixtures
+$ATM --config "$CFG" validate
+$ATM --config "$CFG" prepare
+$ATM --config "$CFG" scaffold
+$ATM --config "$CFG" generate
+$ATM --config "$CFG" binding generate
+# 人工核对并确认外置 Binding
+$ATM --config "$CFG" binding validate
+$ATM --config "$CFG" compile
+$ATM --config "$CFG" run
+$ATM --config "$CFG" report
+$ATM --config "$CFG" contract
+$ATM --config "$CFG" clean --dry-run
+$ATM --config "$CFG" pipeline
 ```
 
-## 重要文档
+`generate` 生成 Case/Dataset；`scaffold` 生成待评审需求/BDD 草稿。两者职责不同。
 
-- `docs/AI-BDD运行手册.md`
-- `docs/AI-BDD通用步骤协议.md`
-- `docs/AI-BDD项目进度与任务管控表.md`
-- `docs/AI驱动BDD接口自动化项目详细改造路线图.md`
+## 核心门禁
+
+- Scenario ID 在所有设计输入中全局唯一。
+- 每个场景必须且只能属于 `api`、`api_indirect`、`e2e_pending`、`unresolved` 之一。
+- 候选匹配永远不会自动变成 `confirmed`。
+- confirmed Binding 必须包含完整 operation identity、operations、reviewer、ISO 时间和说明。
+- Case、Dataset 和 Binding 的 operation identity 必须完全一致；Dataset 还必须属于指定 Case。
+- 无显式 example/default/const/enum 的请求字段进入 `unresolved_fields`，不会伪造可执行数据。
+- Case 不嵌入响应 Schema；运行时从外置原始 OpenAPI 读取并由 openapi-core 校验。
+- 所有持久化执行证据在写入前递归脱敏。
+
+详细操作见 `docs/AI-BDD运行手册.md`，协议见 `docs/AI-BDD通用步骤协议.md`，数据库接入见 `docs/数据库读写与数据源使用手册.md`。

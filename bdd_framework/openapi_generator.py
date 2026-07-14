@@ -1,20 +1,22 @@
-"""Generate executable feature/case/dataset files from OpenAPI operations."""
+"""Generate versioned API case and dataset scaffolds from OpenAPI operations."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bdd_framework.artifact_config import output_case_dir, output_dataset_dir, output_feature_dir
+from bdd_framework import __version__
+from bdd_framework.artifact_config import generation_policy, output_case_dir, output_dataset_dir, output_feature_dir
+from bdd_framework.domain import ASSET_SCHEMA_VERSION
 from bdd_framework.generation_manifest import record_generated
-from bdd_framework.openapi_index import OpenApiOperation, build_operation_index
+from bdd_framework.openapi_index import OpenApiOperation, build_operation_index, operations_by_id
 from bdd_framework.openapi_naming import build_operation_key_map, field_key, operation_identity
 from bdd_framework.yaml_utils import dump_yaml
 
 
-@dataclass
+@dataclass(frozen=True)
 class GeneratedArtifacts:
-    """Paths generated for an OpenAPI operation."""
-
     feature_path: Path | None
     case_path: Path
     dataset_path: Path
@@ -24,38 +26,36 @@ class GeneratedArtifacts:
 
 def generate_from_openapi(
     operation_id: str | None = None,
+    source_id: str | None = None,
     feature_dir: Path | None = None,
     case_dir: Path | None = None,
     dataset_dir: Path | None = None,
     include_features: bool = False,
 ) -> list[GeneratedArtifacts]:
-    """Generate execution assets for OpenAPI operations.
-
-    Business pipelines set ``include_features=False`` because executable
-    Features must be compiled from confirmed scenario bindings, not directly
-    from every operation in the API specification.
-    """
+    """Generate execution scaffolds; executable Features still require confirmed Bindings."""
     feature_dir = feature_dir or output_feature_dir()
     case_dir = case_dir or output_case_dir()
     dataset_dir = dataset_dir or output_dataset_dir()
-    artifacts: list[GeneratedArtifacts] = []
     operations = build_operation_index()
+    if operation_id:
+        selected = operations_by_id(operations, operation_id, source_id)
+        if len(selected) > 1:
+            sources = ", ".join(sorted(item.source_id for item in selected))
+            raise ValueError(f"operation_id={operation_id} 存在多个来源，请指定 source_id：{sources}")
+        operations = selected
+
     operation_keys = build_operation_key_map(operations)
-    for operation in operations:
-        if operation_id and operation.operation_id != operation_id:
-            continue
-        operation_key = operation_keys[operation_identity(operation)]
-        artifacts.append(
-            _generate_operation(
-                operation,
-                operation_key,
-                feature_dir,
-                case_dir,
-                dataset_dir,
-                include_features=include_features,
-            )
+    return [
+        _generate_operation(
+            operation,
+            operation_keys[operation_identity(operation)],
+            feature_dir,
+            case_dir,
+            dataset_dir,
+            include_features,
         )
-    return artifacts
+        for operation in operations
+    ]
 
 
 def _generate_operation(
@@ -71,131 +71,230 @@ def _generate_operation(
     dataset_path = dataset_dir / f"api_{operation_key}_datasets.yaml"
     feature_path = feature_dir / f"{operation_key}.feature" if include_features else None
 
-    datasets = _generate_datasets(operation, operation_key)
-    dataset_ids = list(datasets.keys())
-    case = _generate_case(operation, case_id, operation_key)
-
-    dump_yaml(case_path, {"cases": {case_id: case}})
-    dump_yaml(dataset_path, {"datasets": datasets})
+    datasets = _generate_datasets(operation, operation_key, case_id)
+    case = _generate_case(operation, operation_key)
+    envelope = {"schema_version": ASSET_SCHEMA_VERSION, "framework_version": __version__}
+    dump_yaml(case_path, {**envelope, "cases": {case_id: case}})
+    dump_yaml(dataset_path, {**envelope, "datasets": datasets})
     generated_paths = [case_path, dataset_path]
     if feature_path is not None:
         feature_path.parent.mkdir(parents=True, exist_ok=True)
         feature_path.write_text(_generate_feature(operation, case_id, operation_key, datasets), encoding="utf-8")
         generated_paths.insert(0, feature_path)
     record_generated(generated_paths, "openapi_execution_artifact")
+    return GeneratedArtifacts(feature_path, case_path, dataset_path, case_id, list(datasets))
 
-    return GeneratedArtifacts(feature_path, case_path, dataset_path, case_id, dataset_ids)
 
-
-def _generate_case(operation: OpenApiOperation, case_id: str, operation_key: str) -> dict[str, Any]:
-    request = {
-        "method": operation.method,
-        "url": f"{{{{ base_url }}}}{operation.path}",
-    }
-
-    headers = _parameter_template(operation, "header")
-    if headers:
-        request["headers"] = headers
-
-    query = _parameter_template(operation, "query")
-    if query:
-        request["params"] = query
-
-    path_params = _parameter_template(operation, "path")
-    if path_params:
-        request["path_params"] = path_params
+def _generate_case(operation: OpenApiOperation, operation_key: str) -> dict[str, Any]:
+    request: dict[str, Any] = {"method": operation.method, "url": f"{{{{ base_url }}}}{operation.path}"}
+    for location, request_key in (("header", "headers"), ("query", "params"), ("path", "path_params")):
+        values = _parameter_template(operation, location)
+        if values:
+            request[request_key] = values
 
     if operation.request_schema:
-        request["json"] = _schema_template(operation.request_schema)
+        body_template = _schema_template(operation.request_schema)
+        media_type = operation.request_media_type.lower()
+        if media_type == "application/json" or (media_type.startswith("application/") and media_type.endswith("+json")):
+            request["json"] = body_template
+        elif media_type == "application/x-www-form-urlencoded":
+            request["data"] = body_template
+        elif media_type == "multipart/form-data":
+            properties = operation.request_schema.get("properties", {}) or {}
+            request["files"] = {
+                name: body_template[name]
+                for name, schema in properties.items()
+                if isinstance(schema, dict) and schema.get("format") == "binary"
+            }
+            request["data"] = {
+                name: body_template[name]
+                for name, schema in properties.items()
+                if not isinstance(schema, dict) or schema.get("format") != "binary"
+            }
+        else:
+            request["data"] = body_template
+        if operation.request_media_type:
+            request.setdefault("headers", {})["Content-Type"] = operation.request_media_type
 
-    case: dict[str, Any] = {
+    return {
+        "schema_version": ASSET_SCHEMA_VERSION,
         "description": operation.summary or operation.operation_id,
-        "openapi": {
-            "operation_key": operation_key,
-            "operation_id": operation.operation_id,
-            "method": operation.method,
-            "path": operation.path,
-            "source": operation.openapi_file,
-            "response_schema": operation.response_schema,
-        },
+        "openapi": operation.identity.model_dump(mode="python"),
         "request": request,
+        "unresolved_fields": [],
     }
 
-    return case
 
+def _generate_datasets(
+    operation: OpenApiOperation,
+    operation_key: str,
+    case_id: str,
+) -> dict[str, dict[str, Any]]:
+    policy = generation_policy()
+    values, unresolved = _positive_values(operation)
+    success_status = _success_status_code(operation.responses, policy.get("positive_status"))
+    if success_status is None:
+        unresolved.append("expected_status_code")
 
-def _generate_datasets(operation: OpenApiOperation, operation_key: str) -> dict[str, dict[str, Any]]:
-    base = {
-        "expected_status_code": 200,
-    }
-    base.update(_valid_parameter_values(operation))
-    base.update(_valid_body_values(operation.request_schema))
+    datasets: dict[str, dict[str, Any]] = {}
+    positive_id = f"api.{operation_key}.positive"
+    datasets[positive_id] = _dataset_asset(
+        case_id,
+        operation,
+        title=f"{operation.summary or operation.operation_id} 正向用例",
+        purpose="使用 OpenAPI 显式 example/default/const/enum 构造正向数据",
+        coverage="positive",
+        values=values,
+        expected_status_code=success_status,
+        unresolved=unresolved,
+        method="positive",
+    )
 
-    datasets: dict[str, dict[str, Any]] = {
-        f"api.{operation_key}.positive": {
-            "title": f"{operation.summary or operation.operation_id} 正向用例",
-            "purpose": "验证接口使用自动生成的正向数据可正常执行",
-            "coverage": "positive",
-            "input_summary": _input_summary(base),
-            "expected_result": _expected_result(base["expected_status_code"]),
-            "_method": "positive",
-            "_source": "openapi_auto",
-            **base,
-        }
-    }
-
+    negative_statuses = policy.get("negative_status_by_reason", {}) or {}
     for parameter in operation.parameters:
-        name = parameter.get("name")
+        name = str(parameter.get("name", ""))
+        if not name or parameter.get("in") == "path":
+            continue
+        empty_values = dict(values)
+        empty_values[name] = ""
+        empty_status = negative_statuses.get("empty")
+        empty_unresolved = [] if empty_status is not None else ["expected_status_code"]
+        datasets[f"api.{operation_key}.empty_{field_key(name)}"] = _dataset_asset(
+            case_id,
+            operation,
+            title=f"{name} 为空",
+            purpose=f"验证 {name} 为空时接口响应符合显式策略",
+            coverage="equivalence_empty",
+            values=empty_values,
+            expected_status_code=empty_status,
+            unresolved=empty_unresolved,
+            method="equivalence_empty",
+            field=name,
+        )
+        if parameter.get("required"):
+            missing_values = dict(values)
+            missing_values.pop(name, None)
+            missing_status = negative_statuses.get("missing_required")
+            missing_unresolved = [] if missing_status is not None else ["expected_status_code"]
+            datasets[f"api.{operation_key}.missing_{field_key(name)}"] = _dataset_asset(
+                case_id,
+                operation,
+                title=f"缺少 {name}",
+                purpose=f"验证缺少必填参数 {name} 时接口响应符合显式策略",
+                coverage="negative_required",
+                values=missing_values,
+                expected_status_code=missing_status,
+                unresolved=missing_unresolved,
+                method="negative_required",
+                field=name,
+            )
+    return datasets
+
+
+def _dataset_asset(
+    case_id: str,
+    operation: OpenApiOperation,
+    *,
+    title: str,
+    purpose: str,
+    coverage: str,
+    values: dict[str, Any],
+    expected_status_code: int | None,
+    unresolved: list[str],
+    method: str,
+    field: str | None = None,
+) -> dict[str, Any]:
+    metadata = {"generation_method": method, "source": "openapi_explicit_values_only"}
+    if field:
+        metadata["field"] = field
+    return {
+        "schema_version": ASSET_SCHEMA_VERSION,
+        "case_id": case_id,
+        "operation": operation.identity.model_dump(mode="python"),
+        "title": title,
+        "purpose": purpose,
+        "coverage": coverage,
+        "expected_status_code": expected_status_code,
+        "unresolved_fields": sorted(set(unresolved)),
+        "values": values,
+        "metadata": metadata,
+    }
+
+
+def _positive_values(operation: OpenApiOperation) -> tuple[dict[str, Any], list[str]]:
+    values: dict[str, Any] = {}
+    unresolved: list[str] = []
+    for parameter in operation.parameters:
+        name = str(parameter.get("name", ""))
         if not name:
             continue
-        if parameter.get("in") == "path":
-            continue
-        empty = dict(base)
-        empty[name] = ""
-        datasets[f"api.{operation_key}.empty_{field_key(name)}"] = {
-            "title": f"{name} 为空",
-            "purpose": f"验证 {name} 为空时接口响应符合预期",
-            "coverage": "equivalence_empty",
-            "input_summary": _input_summary(empty),
-            "expected_result": _expected_result(empty["expected_status_code"]),
-            "_method": "equivalence_empty",
-            "_source": "openapi_auto",
-            "_field": name,
-            **empty,
-        }
-        if parameter.get("required"):
-            missing = dict(base)
-            missing.pop(name, None)
-            missing["expected_status_code"] = 400
-            datasets[f"api.{operation_key}.missing_{field_key(name)}"] = {
-                "title": f"缺少 {name}",
-                "purpose": f"验证缺少必填参数 {name} 时接口响应符合预期",
-                "coverage": "negative_required",
-                "input_summary": _input_summary(missing),
-                "expected_result": _expected_result(missing["expected_status_code"]),
-                "_method": "negative_required",
-                "_source": "openapi_auto",
-                "_field": name,
-                **missing,
-            }
+        resolved, value = _explicit_schema_value(parameter.get("schema", {}) or {}, parameter)
+        if resolved:
+            values[name] = value
+        elif parameter.get("required"):
+            unresolved.append(name)
+    body_values, body_unresolved = _object_values(operation.request_schema)
+    values.update(body_values)
+    unresolved.extend(body_unresolved)
+    return values, sorted(set(unresolved))
 
-    for field, schema in operation.request_schema.get("properties", {}).items():
-        if schema.get("type") == "string":
-            empty = dict(base)
-            empty[field] = ""
-            datasets[f"api.{operation_key}.empty_{field_key(field)}"] = {
-                "title": f"{field} 为空",
-                "purpose": f"验证 {field} 为空时接口响应符合预期",
-                "coverage": "equivalence_empty",
-                "input_summary": _input_summary(empty),
-                "expected_result": _expected_result(empty["expected_status_code"]),
-                "_method": "equivalence_empty",
-                "_source": "openapi_auto",
-                "_field": field,
-                **empty,
-            }
 
-    return datasets
+def _object_values(schema: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    if not isinstance(schema, dict):
+        return {}, []
+    values: dict[str, Any] = {}
+    unresolved: list[str] = []
+    for name, property_schema in (schema.get("properties", {}) or {}).items():
+        resolved, value = _explicit_schema_value(property_schema if isinstance(property_schema, dict) else {})
+        if resolved:
+            values[name] = value
+        else:
+            unresolved.append(name)
+    return values, unresolved
+
+
+def _explicit_schema_value(schema: dict[str, Any], container: dict[str, Any] | None = None) -> tuple[bool, Any]:
+    container = container or {}
+    for source in (container, schema):
+        for key in ("example", "default", "const"):
+            if key in source:
+                return True, source[key]
+        enum = source.get("enum")
+        if isinstance(enum, list) and enum:
+            return True, enum[0]
+    schema_type = schema.get("type")
+    if schema_type == "object" or "properties" in schema:
+        values, unresolved = _object_values(schema)
+        return (not unresolved), values
+    if schema_type == "array":
+        resolved, value = _explicit_schema_value(schema.get("items", {}) or {})
+        return (True, [value]) if resolved else (False, None)
+    return False, None
+
+
+def _parameter_template(operation: OpenApiOperation, location: str) -> dict[str, str]:
+    return {
+        str(parameter["name"]): f"{{{{ {parameter['name']} }}}}"
+        for parameter in operation.parameters
+        if parameter.get("in") == location and parameter.get("name")
+    }
+
+
+def _schema_template(schema: dict[str, Any]) -> Any:
+    if schema.get("type") == "object" or "properties" in schema:
+        return {name: f"{{{{ {name} }}}}" for name in (schema.get("properties", {}) or {})}
+    return "{{ request_body }}"
+
+
+def _success_status_code(responses: dict[str, Any], configured: int | None) -> int | None:
+    if configured is not None:
+        return int(configured)
+    codes = sorted(
+        int(str(code))
+        for code in responses
+        if str(code).isdigit() and 200 <= int(str(code)) < 300
+    )
+    return codes[0] if codes else None
 
 
 def _generate_feature(
@@ -204,118 +303,35 @@ def _generate_feature(
     operation_key: str,
     datasets: dict[str, dict[str, Any]],
 ) -> str:
-    examples = "\n".join(
-        "      | {case_id} | {title} | {dataset_id} | {input_summary} | {expected_result} | {coverage} | {status_code} |".format(
-            case_id=_table_cell(case_id),
-            title=_table_cell(dataset.get("title", "")),
-            dataset_id=_table_cell(dataset_id),
-            input_summary=_table_cell(dataset.get("input_summary", "")),
-            expected_result=_table_cell(dataset.get("expected_result", "")),
-            coverage=_table_cell(dataset.get("coverage", dataset.get("_method", ""))),
-            status_code=_table_cell(dataset.get("expected_status_code", 200)),
-        )
+    executable = [
+        (dataset_id, dataset)
         for dataset_id, dataset in datasets.items()
+        if dataset.get("expected_status_code") is not None and not dataset.get("unresolved_fields")
+    ]
+    examples = "\n".join(
+        "      | {case_id} | {dataset_id} | {status_code} |".format(
+            case_id=_table_cell(case_id),
+            dataset_id=_table_cell(dataset_id),
+            status_code=dataset["expected_status_code"],
+        )
+        for dataset_id, dataset in executable
     )
     title = operation.summary or operation.operation_id
     return f"""# language: zh-CN
-@ai-generated @api @openapi @{operation_key}
-功能: {title} 接口自动化
-  为了验证 OpenAPI operation {operation.operation_id}
-  作为接口自动化执行者
-  我希望系统能按 OpenAPI 参数化数据执行并校验响应
+@openapi-scaffold @api @{operation_key}
+功能: {title} OpenAPI 执行草稿
 
-  @REQ-OPENAPI-{operation_key.upper()} @scenario @openapi-generated
-  场景大纲: {title} 参数化执行成功
-    当 使用数据集 "<dataset_id>" 执行接口用例 "{case_id}"
+  @REQ-OPENAPI-{operation_key.upper()} @api
+  场景大纲: {title} 参数化执行
+    当 使用数据集 "<dataset_id>" 执行接口用例 "<case_id>"
     那么 响应状态码应为 <status_code>
-    并且 响应体应符合 OpenAPI schema
+    并且 响应应符合 OpenAPI operation
 
     例子:
-      | case_id | title | dataset_id | input_summary | expected_result | coverage | status_code |
+      | case_id | dataset_id | status_code |
 {examples}
 """
 
 
-def _parameter_template(operation: OpenApiOperation, location: str) -> dict[str, str]:
-    values = {}
-    for parameter in operation.parameters:
-        if parameter.get("in") == location:
-            name = parameter.get("name")
-            values[name] = f"{{{{ {name} }}}}"
-    return values
-
-
-def _schema_template(schema: dict[str, Any]) -> dict[str, str]:
-    return {
-        name: f"{{{{ {name} }}}}"
-        for name in schema.get("properties", {})
-    }
-
-
-def _valid_parameter_values(operation: OpenApiOperation) -> dict[str, Any]:
-    values = {}
-    for parameter in operation.parameters:
-        name = parameter.get("name")
-        if not name:
-            continue
-        values[name] = _valid_value(name, parameter.get("schema", {}))
-    return values
-
-
-def _valid_body_values(schema: dict[str, Any]) -> dict[str, Any]:
-    return {
-        name: _valid_value(name, prop_schema)
-        for name, prop_schema in schema.get("properties", {}).items()
-    }
-
-
-def _valid_value(name: str, schema: dict[str, Any]) -> Any:
-    if "example" in schema:
-        return schema["example"]
-    if "enum" in schema and schema["enum"]:
-        return schema["enum"][0]
-    if name in {"platform", "terminal"}:
-        return "APP"
-    if name in {"username", "account", "phone"}:
-        return "test_user"
-    if name == "password":
-        return "test_password"
-    schema_type = schema.get("type")
-    if schema_type == "integer":
-        return int(schema.get("minimum", 1))
-    if schema_type == "number":
-        return float(schema.get("minimum", 1))
-    if schema_type == "boolean":
-        return True
-    if schema_type == "array":
-        return []
-    if schema_type == "object":
-        return {}
-    min_length = int(schema.get("minLength", 1))
-    return "x" * max(min_length, 1)
-
-
-def _input_summary(values: dict[str, Any]) -> str:
-    pairs = []
-    for key, value in values.items():
-        if key == "expected_status_code":
-            continue
-        pairs.append(f"{key}={value!r}")
-    return "; ".join(pairs) if pairs else "无输入参数"
-
-
-def _expected_result(status_code: Any) -> str:
-    return f"HTTP {status_code}"
-
-
 def _table_cell(value: Any) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ")
-
-
-def _resolve_ref(ref: str, spec: dict[str, Any]) -> dict[str, Any]:
-    if not ref.startswith("#/"):
-        return {}
-    current: Any = spec
-    for part in ref[2:].split("/"):
-        current = current[part]
-    return current

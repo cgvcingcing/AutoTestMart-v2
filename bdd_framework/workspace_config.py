@@ -2,23 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
+from bdd_framework.config_models import WorkspaceConfigModel, migrate_workspace_config
 from bdd_framework.paths import PROJECT_ROOT
 from bdd_framework.yaml_utils import load_yaml
 
 
 CONFIG_ENV = "AI_BDD_CONFIG"
-PROJECT_FIXTURES_ENV = "AI_BDD_PROJECT_FIXTURES"
-PROJECT_FIXTURE_CONFIG = PROJECT_ROOT / "tests" / "fixtures" / "external_workspace" / "config" / "ai-bdd.yaml"
-CONFIG_SCHEMA = PROJECT_ROOT / "config" / "schema" / "ai-bdd-workspace.schema.json"
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -26,57 +23,100 @@ class WorkspaceConfigError(ValueError):
     """Raised when external workspace configuration is missing or invalid."""
 
 
-@dataclass(frozen=True)
 class WorkspaceConfig:
-    """Resolved external workspace contract."""
+    """Resolved external workspace contract backed by a strict Pydantic model."""
 
-    config_path: Path
-    raw: dict[str, Any]
-    input_root: Path
-    generated_root: Path
-    runtime_root: Path
-    report_root: Path
+    def __init__(self, config_path: Path, model: WorkspaceConfigModel):
+        self.config_path = config_path
+        self.model = model
+        self.raw = model.model_dump(mode="json", exclude_none=True)
+        base = config_path.parent
+        self.input_root = _resolve_root(model.workspace.input_root, base)
+        self.generated_root = _resolve_root(model.workspace.generated_root, base)
+        self.runtime_root = _resolve_root(model.workspace.runtime_root, base)
+        self.report_root = _resolve_root(model.workspace.report_root, base)
 
     def input_paths(self, key: str) -> list[Path]:
-        values = (self.raw.get("inputs", {}) or {}).get(key, [])
+        values = getattr(self.model.inputs, key, None)
+        if values is None:
+            return []
         if isinstance(values, str):
             values = [values]
         return [ensure_within(self._resolve(value, self.input_root), (self.input_root,)) for value in values]
 
     def generated_path(self, key: str, default: str) -> Path:
-        value = (self.raw.get("outputs", {}) or {}).get(key, default)
+        value = getattr(self.model.outputs, key, default)
         return ensure_within(self._resolve(value, self.generated_root), (self.generated_root,))
 
     def quality_report_dir(self) -> Path:
-        value = (self.raw.get("outputs", {}) or {}).get("quality_reports", "quality-coverage")
-        return ensure_within(self._resolve(value, self.report_root), (self.report_root,))
+        return ensure_within(
+            self._resolve(self.model.outputs.quality_reports, self.report_root),
+            (self.report_root,),
+        )
 
     def allure_results_dir(self) -> Path:
-        value = (self.raw.get("outputs", {}) or {}).get("allure_results", "allure-results")
-        return ensure_within(self._resolve(value, self.runtime_root), (self.runtime_root,))
+        return ensure_within(
+            self._resolve(self.model.outputs.allure_results, self.runtime_root),
+            (self.runtime_root,),
+        )
 
     def allure_report_dir(self) -> Path:
-        value = (self.raw.get("outputs", {}) or {}).get("allure_report", "allure-report")
-        return ensure_within(self._resolve(value, self.report_root), (self.report_root,))
+        return ensure_within(
+            self._resolve(self.model.outputs.allure_report, self.report_root),
+            (self.report_root,),
+        )
 
     def behavior(self, key: str, default: Any = None) -> Any:
-        return (self.raw.get("behavior", {}) or {}).get(key, default)
+        return getattr(self.model.behavior, key, default)
 
     def environment(self) -> dict[str, Any]:
-        env = dict(self.raw.get("environment", {}) or {})
+        env = dict(self.model.environment.variables)
+        env["base_url"] = self.model.environment.base_url
+        env["headers"] = dict(self.model.environment.headers)
         env["data_sources"] = self._resolved_data_sources()
-        env["dataset_templates"] = self.raw.get("dataset_templates", {}) or {}
-        if "headers" not in env:
-            env["headers"] = {}
+        env["dataset_templates"] = self.model.dataset_templates
         return env
+
+    def transport(self) -> dict[str, Any]:
+        value = self.model.transport.model_dump(mode="python", exclude_none=True)
+        tls = value.get("tls", {})
+        for key in ("ca_bundle", "client_cert", "client_key"):
+            if tls.get(key):
+                tls[key] = str(ensure_within(self._resolve(tls[key], self.input_root), (self.input_root,)))
+        return value
+
+    def redaction(self) -> dict[str, Any]:
+        return self.model.security.redaction.model_dump(mode="python")
+
+    def matching(self) -> dict[str, Any]:
+        return self.model.matching.model_dump(mode="python")
+
+    def classification(self) -> dict[str, Any]:
+        return self.model.classification.model_dump(mode="python")
+
+    def ai(self) -> dict[str, Any]:
+        return self.model.ai.model_dump(mode="python", exclude_none=True)
+
+    def generation(self) -> dict[str, Any]:
+        return self.model.generation.model_dump(mode="python")
+
+    def databases(self) -> dict[str, dict[str, Any]]:
+        """Return safe database settings without resolving credential URLs."""
+        return {
+            name: item.model_dump(mode="python", exclude_none=True)
+            for name, item in self.model.databases.items()
+        }
+
+    def database_query_paths(self) -> list[Path]:
+        return self.input_paths("database_queries")
 
     def allowed_cleanup_roots(self) -> tuple[Path, Path, Path]:
         return (self.generated_root, self.runtime_root, self.report_root)
 
     def _resolved_data_sources(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
-        for source in self.raw.get("data_sources", []) or []:
-            item = dict(source)
+        for source in self.model.data_sources:
+            item = source.model_dump(mode="python", exclude_none=True)
             if item.get("path"):
                 item["path"] = str(
                     ensure_within(self._resolve(item["path"], self.input_root), (self.input_root,))
@@ -90,16 +130,10 @@ class WorkspaceConfig:
         return path.resolve() if path.is_absolute() else (base / path).resolve()
 
 
-def configure_workspace(config_path: str | Path | None = None, project_fixtures: bool = False) -> Path:
+def configure_workspace(config_path: str | Path | None = None) -> Path:
     """Select the explicit external config used by this process and child processes."""
-    if config_path and project_fixtures:
-        raise WorkspaceConfigError("--config 与 --project-fixtures 不能同时使用")
-    if project_fixtures:
-        path = PROJECT_FIXTURE_CONFIG
-        os.environ[PROJECT_FIXTURES_ENV] = "1"
-    elif config_path:
+    if config_path:
         path = Path(config_path).expanduser()
-        os.environ.pop(PROJECT_FIXTURES_ENV, None)
     else:
         configured = os.environ.get(CONFIG_ENV)
         if not configured:
@@ -108,19 +142,14 @@ def configure_workspace(config_path: str | Path | None = None, project_fixtures:
             )
         path = Path(configured).expanduser()
     resolved = path.resolve()
-    inherited_project_fixture = (
-        os.environ.get(PROJECT_FIXTURES_ENV) == "1" and resolved == PROJECT_FIXTURE_CONFIG.resolve()
-    )
-    if not project_fixtures and not inherited_project_fixture and (
-        resolved == PROJECT_ROOT or PROJECT_ROOT in resolved.parents
-    ):
-        raise WorkspaceConfigError(f"正式配置必须位于仓库外；仓库 fixture 仅允许使用 --project-fixtures：{resolved}")
+    if resolved == PROJECT_ROOT or PROJECT_ROOT in resolved.parents:
+        raise WorkspaceConfigError(f"外置配置必须位于仓库外：{resolved}")
     os.environ[CONFIG_ENV] = str(resolved)
     return resolved
 
 
 def load_workspace_config(config_path: str | Path | None = None) -> WorkspaceConfig:
-    """Load, validate, expand, and resolve the active workspace config."""
+    """Load, migrate, validate, and resolve the active workspace config."""
     path = Path(config_path).expanduser().resolve() if config_path else _active_config_path()
     if not path.exists():
         raise WorkspaceConfigError(f"外置配置不存在：{path}")
@@ -128,17 +157,17 @@ def load_workspace_config(config_path: str | Path | None = None) -> WorkspaceCon
     if not isinstance(raw, dict):
         raise WorkspaceConfigError(f"外置配置必须是对象：{path}")
     expanded = _expand_env(raw)
-    _validate_schema(expanded, path)
-    workspace = expanded["workspace"]
-    base = path.parent
-    config = WorkspaceConfig(
-        config_path=path,
-        raw=expanded,
-        input_root=_resolve_root(workspace["input_root"], base),
-        generated_root=_resolve_root(workspace["generated_root"], base),
-        runtime_root=_resolve_root(workspace["runtime_root"], base),
-        report_root=_resolve_root(workspace["report_root"], base),
-    )
+    migrated = migrate_workspace_config(expanded)
+    try:
+        model = WorkspaceConfigModel.model_validate(migrated)
+    except ValidationError as exc:
+        details = []
+        for error in exc.errors(include_url=False):
+            location = ".".join(str(item) for item in error["loc"]) or "<root>"
+            details.append(f"{location}: {error['msg']}")
+        raise WorkspaceConfigError(f"外置配置校验失败：{path}\n- " + "\n- ".join(details)) from exc
+
+    config = WorkspaceConfig(path, model)
     _validate_root_isolation(config)
     _validate_external_roots(config)
     return config
@@ -155,6 +184,9 @@ def validate_workspace_inputs(config: WorkspaceConfig) -> list[str]:
     for path in openapi_paths:
         if not path.exists():
             errors.append(f"OpenAPI 输入不存在：{path}")
+    for path in config.database_query_paths():
+        if not path.exists():
+            errors.append(f"数据库命名查询输入不存在：{path}")
     for source in config.environment().get("data_sources", []) or []:
         path = source.get("path")
         if path and not Path(path).exists():
@@ -173,6 +205,16 @@ def ensure_within(path: Path, roots: tuple[Path, ...] | list[Path]) -> Path:
     raise WorkspaceConfigError(f"路径不在允许范围内：{resolved}；允许根目录：{allowed}")
 
 
+def export_config_schema(path: Path) -> Path:
+    """Write the public configuration schema generated from the runtime model."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(WorkspaceConfigModel.model_json_schema(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def _active_config_path() -> Path:
     configured = os.environ.get(CONFIG_ENV)
     if not configured:
@@ -185,18 +227,6 @@ def _active_config_path() -> Path:
 def _resolve_root(value: str, base: Path) -> Path:
     path = Path(value).expanduser()
     return path.resolve() if path.is_absolute() else (base / path).resolve()
-
-
-def _validate_schema(data: dict[str, Any], path: Path) -> None:
-    schema = json.loads(CONFIG_SCHEMA.read_text(encoding="utf-8"))
-    errors = sorted(Draft202012Validator(schema).iter_errors(data), key=lambda item: list(item.path))
-    if not errors:
-        return
-    details = []
-    for error in errors:
-        location = ".".join(str(item) for item in error.path) or "<root>"
-        details.append(f"{location}: {error.message}")
-    raise WorkspaceConfigError(f"外置配置校验失败：{path}\n- " + "\n- ".join(details))
 
 
 def _validate_root_isolation(config: WorkspaceConfig) -> None:
@@ -217,12 +247,6 @@ def _validate_root_isolation(config: WorkspaceConfig) -> None:
 
 
 def _validate_external_roots(config: WorkspaceConfig) -> None:
-    fixture_mode = (
-        os.environ.get(PROJECT_FIXTURES_ENV) == "1"
-        and config.config_path == PROJECT_FIXTURE_CONFIG.resolve()
-    )
-    if fixture_mode:
-        return
     for name, root in (
         ("input_root", config.input_root),
         ("generated_root", config.generated_root),

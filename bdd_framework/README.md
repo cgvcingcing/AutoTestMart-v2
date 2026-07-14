@@ -1,35 +1,35 @@
 # bdd_framework
 
-该目录承载 AI-BDD 主线的通用框架能力。它不负责生成业务规则，而是把设计态场景、安全外置配置、OpenAPI、人工确认 Binding 和 Behave 执行串成可审计链路。
+本包是 AutoTestMart-v2 的可安装运行时，不依赖仓库根目录中的业务资产或支持文件。
 
-## 模块分层
-
-| 层 | 主要模块 | 职责 |
+| 能力 | 模块 | 主要成熟框架 |
 | --- | --- | --- |
-| 外置工作区 | `workspace_config.py`、`artifact_config.py`、`generation_manifest.py` | 配置校验、环境变量展开、路径隔离、产物登记与安全清理 |
-| 设计解析 | `scenario_parser.py`、`assertion_classifier.py` | 解析设计态 Gherkin，识别稳定场景 ID 和 automation scope |
-| 接口索引 | `openapi_index.py`、`trace_matrix.py`、`openapi_naming.py` | 校验 OpenAPI、建立 operation 索引、生成可解释候选 |
-| Binding | `scenario_binding.py`、`binding_quality.py` | 保存人工可审查映射、保留 confirmed 决策、生成权威追踪链 |
-| 编译 | `feature_compiler.py`、`openapi_generator.py` | 由 confirmed Binding 生成 case/dataset 和执行态 Feature |
-| 执行 | `case_loader.py`、`request_runner.py`、`extractor.py`、`assertion.py`、`schema_validator.py` | 参数渲染、HTTP、JSONPath、状态码/字段及受支持 OpenAPI schema 子集断言 |
-| 报告 | `quality_report.py` | 汇总 Requirement → Scenario → Binding → Operation → Execution |
+| 配置与路径边界 | `config_models.py`、`workspace_config.py`、`artifact_config.py` | Pydantic v2 |
+| 领域契约 | `domain.py`、`case_loader.py` | Pydantic v2 |
+| Gherkin 解析与分类 | `scenario_parser.py`、`assertion_classifier.py` | gherkin-official |
+| OpenAPI 索引与生成 | `openapi_index.py`、`openapi_generator.py` | openapi-spec-validator |
+| Binding | `scenario_binding.py`、`binding_quality.py` | RapidFuzz + 薄领域门禁 |
+| 编译 | `feature_compiler.py` | 薄领域编译层 |
+| HTTP 执行 | `request_runner.py`、`template.py` | requests、urllib3、Jinja2 |
+| OpenAPI 运行时校验 | `openapi_runtime.py` | openapi-core |
+| 数据库查询、断言与受控变更 | `database/` | SQLAlchemy、PyMySQL、SQLGlot、Tenacity |
+| Behave 支持 | `behave_support/` | Behave、Allure Behave、importlib.resources |
+| 契约测试 | `contract_runner.py` | Schemathesis |
+| AI 草稿 | `ai_pipeline.py`、`design_artifacts.py` | Template provider、可选 LiteLLM |
+| 脱敏与报告 | `redaction.py`、`quality_report.py` | 薄领域适配层 |
+| CLI | `cli.py`、`__main__.py` | Click |
 
-## 事实源边界
+## 三层边界
 
-- 设计态业务 Gherkin：测试设计事实源，不包含 `case_id`、URL、JSONPath 或通用执行步骤。
-- Scenario Binding：接口映射、顺序、提取、断言及人工确认状态的事实源。
-- case/dataset：编译生成的请求与参数化数据；case 中的 OpenAPI response schema 是 schema 断言元数据。
-- 执行态 Feature：可重建的 Behave 编译产物，只引用通用步骤。
+- 逻辑层：Requirement、Scenario、Scope、断言意图和人工评审结论。
+- 物理资产层：外置 OpenAPI、Binding、Case、Dataset、可执行 Feature。
+- 执行层：请求、OpenAPI 校验、Execution、Allure 和质量报告。
 
-## 运行原则
+`domain.py` 中的 v2 模型是跨层契约事实源。执行和报告使用完整 operation identity：`source_id + operation_id + method + path`。
 
-- 正式运行必须先通过 `configure_workspace()` 选择 `--config` 或 `AI_BDD_CONFIG`。
-- 仓库内 fixture 仅由 `--project-fixtures` 显式启用。
-- OpenAPI 校验失败立即中止，不吞掉校验异常。
-- `candidate`、`blocked`、`unresolved` 在严格模式下阻断 API 编译。
-- `e2e_pending` 被保留和统计，但不进入接口阶段 passed/failed。
-- 只有 manifest 登记且 `cleanup: true` 的外置产物可以被例行清理。
+## 打包约束
 
-响应 schema 校验当前支持本地 `$ref`、`allOf`、object 的 required/properties、array items 和基础类型；尚未覆盖完整 OpenAPI/JSON Schema 关键字。`jsonschema` 当前用于外置工作区配置校验。
-
-依赖包括 Behave、Requests、PyYAML、Jinja2、jsonpath-ng、jsonschema、openapi-spec-validator、Schemathesis 4.21.10、openpyxl 和 allure-behave。以 `requirements-bdd.txt` 为准。
+- `bdd_framework.behave_support` 随 wheel 打包，并通过 `importlib.resources` 安装到外置可执行 Feature 目录。
+- CLI 不从仓库根目录导入运行时实现；正式编排位于应用服务，Click 层只负责参数、输出和退出码。
+- 仓库不保留 `scripts/` 或根 `features/` 兼容层。
+- 配置 JSON Schema 必须通过 `export_config_schema(explicit_path)` 从 Pydantic 模型机械生成。

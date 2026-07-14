@@ -12,25 +12,25 @@
 
 ## 3. 需求要素抽取
 
-| Element | Extracted content |
+| 要素 | 提取内容 |
 | --- | --- |
-| Actor |  |
-| Trigger |  |
-| Preconditions |  |
-| Inputs |  |
-| Business rules |  |
-| States |  |
-| External dependencies |  |
-| Acceptance criteria |  |
+| 参与者 |  |
+| 触发条件 |  |
+| 前置条件 |  |
+| 输入 |  |
+| 业务规则 |  |
+| 状态 |  |
+| 外部依赖 |  |
+| 验收标准 |  |
 
 ## 4. 需求特征分析
 
-| Requirement feature | Evidence from requirement | Testing implication |
+| 需求特征 | 需求证据 | 测试影响 |
 | --- | --- | --- |
 
 ## 5. 测试设计方法选择
 
-| Method | Why selected | What it covers | Output type |
+| 方法 | 选择原因 | 覆盖内容 | 输出类型 |
 | --- | --- | --- | --- |
 
 ## 6. BDD 测试用例
@@ -50,7 +50,7 @@ Feature: <业务能力名称>
 
 ## 7. 覆盖矩阵
 
-| Requirement / rule | Design method | Scenario ID | Scope | Binding status | Coverage status |
+| 需求/规则 | 测试设计方法 | Scenario ID | Scope | 设计覆盖 | 未解决项 |
 | --- | --- | --- | --- | --- | --- |
 
 ## 8. 风险、假设与待确认项

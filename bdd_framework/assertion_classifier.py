@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from bdd_framework.artifact_config import classification_config
+from bdd_framework.config_models import ClassificationConfig
+from bdd_framework.domain import ScenarioScope
 from bdd_framework.scenario_parser import ScenarioSummary
+from bdd_framework.workspace_config import WorkspaceConfigError
 
 
-API_SCOPE = "api"
-API_INDIRECT_SCOPE = "api_indirect"
-E2E_PENDING_SCOPE = "e2e_pending"
-UNRESOLVED_SCOPE = "unresolved"
+API_SCOPE = ScenarioScope.API.value
+API_INDIRECT_SCOPE = ScenarioScope.API_INDIRECT.value
+E2E_PENDING_SCOPE = ScenarioScope.E2E_PENDING.value
+UNRESOLVED_SCOPE = ScenarioScope.UNRESOLVED.value
 
-_UI_TAGS = {"@ui", "@frontend", "@e2e", "@web", "@mobile"}
-_UI_KEYWORDS = ("前端", "页面", "展示", "按钮", "卡片", "布局", "文案", "ui", "浏览器", "点击", "打开")
-_API_KEYWORDS = ("接口", "响应", "返回", "状态码", "字段", "jsonpath", "schema", "http", "operationid")
+_SCOPE_TAGS = {"@api", "@api_indirect", "@e2e_pending", "@unresolved"}
 
 
 @dataclass(frozen=True)
@@ -27,15 +29,26 @@ class ScopeClassification:
 
 def classify_scenario(scenario: ScenarioSummary) -> ScopeClassification:
     """Classify a scenario while preventing API success from masking UI assertions."""
+    try:
+        settings = classification_config()
+    except WorkspaceConfigError:
+        settings = ClassificationConfig().model_dump(mode="python")
+    ui_tags = {f"@{str(item).lower().lstrip('@')}" for item in settings["ui_tags"]}
+    ui_keywords = tuple(str(item).lower() for item in settings["ui_keywords"])
+    api_keywords = tuple(str(item).lower() for item in settings["api_keywords"])
     normalized_tags = {tag.lower().replace("-", "_") for tag in scenario.tags}
+    explicit_scopes = sorted(normalized_tags & _SCOPE_TAGS)
     text = scenario.searchable_text()
-    has_ui = bool(normalized_tags & _UI_TAGS) or any(keyword in text for keyword in _UI_KEYWORDS)
+    has_ui = bool(normalized_tags & ui_tags) or any(keyword in text for keyword in ui_keywords)
     has_api = "@api" in normalized_tags or "@api_indirect" in normalized_tags or any(
-        keyword in text for keyword in _API_KEYWORDS
+        keyword in text for keyword in api_keywords
     )
 
     if not scenario.scenario_id:
         return ScopeClassification(UNRESOLVED_SCOPE, ["缺少稳定 scenario_id 标签"])
+    if len(explicit_scopes) != 1:
+        detail = "、".join(explicit_scopes) if explicit_scopes else "无"
+        return ScopeClassification(UNRESOLVED_SCOPE, [f"必须且只能标记一个 Scope，当前为：{detail}"])
     if "@unresolved" in normalized_tags:
         return ScopeClassification(UNRESOLVED_SCOPE, ["场景显式标记为 unresolved"])
     if "@e2e_pending" in normalized_tags:

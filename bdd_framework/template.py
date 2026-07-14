@@ -3,9 +3,10 @@
 import re
 from typing import Any
 
-from jinja2 import Template
+from jinja2 import Environment, StrictUndefined
 
 _PURE_VARIABLE_PATTERN = re.compile(r"^\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*$")
+_JINJA_ENV = Environment(undefined=StrictUndefined, autoescape=False)
 
 
 def render_value(value: Any, variables: dict[str, Any]) -> Any:
@@ -16,7 +17,7 @@ def render_value(value: Any, variables: dict[str, Any]) -> Any:
             variable_name = pure_variable.group(1)
             if variable_name in variables:
                 return variables[variable_name]
-        rendered = Template(value).render(**variables)
+        rendered = _JINJA_ENV.from_string(value).render(**variables)
         return _coerce_scalar(rendered)
     if isinstance(value, dict):
         return {key: render_value(item, variables) for key, item in value.items()}

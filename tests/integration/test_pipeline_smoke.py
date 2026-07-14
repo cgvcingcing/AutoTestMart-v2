@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -44,7 +45,7 @@ def test_full_external_pipeline_smoke(tmp_path):
         runtime_root = workspace / "runtime"
         report_root = workspace / "reports"
         openapi_dir = input_root / "openapi"
-        design_dir = generated_root / "bdd-design"
+        design_dir = input_root / "bdd-design"
         binding_dir = generated_root / "bindings"
         openapi_dir.mkdir(parents=True)
         design_dir.mkdir(parents=True)
@@ -89,50 +90,6 @@ paths:
 """,
             encoding="utf-8",
         )
-        binding_path = binding_dir / "ping.bindings.yaml"
-        binding_path.write_text(
-            yaml.safe_dump(
-                {
-                    "version": "1.0",
-                    "source_feature": str(design_path.resolve()),
-                    "bindings": [
-                        {
-                            "requirement": {"requirement_ids": ["REQ-PING-001"]},
-                            "scenario": {
-                                "scenario_id": "SCN-PING-001",
-                                "name": "服务可用时返回正常状态",
-                            },
-                            "automation_scope": "api",
-                            "binding_status": "confirmed",
-                            "operation_candidates": [],
-                            "operations": [
-                                {
-                                    "sequence": 1,
-                                    "operation_id": "getPing",
-                                    "case_id": "api.ping",
-                                    "dataset_id": "api.ping.positive",
-                                    "assertions": [
-                                        {"type": "status_code", "expected": 200},
-                                        {"type": "jsonpath_equals", "jsonpath": "$.status", "expected": "ok"},
-                                        {"type": "schema"},
-                                    ],
-                                }
-                            ],
-                            "examples": [],
-                            "review": {
-                                "confirmed_by": "integration-test",
-                                "confirmed_at": "2026-07-10",
-                                "notes": "pipeline smoke",
-                            },
-                            "unresolved": [],
-                        }
-                    ],
-                },
-                allow_unicode=True,
-                sort_keys=False,
-            ),
-            encoding="utf-8",
-        )
         config_path = workspace / "ai-bdd.yaml"
         config_path.write_text(
             yaml.safe_dump(
@@ -144,9 +101,9 @@ paths:
                         "runtime_root": str(runtime_root),
                         "report_root": str(report_root),
                     },
-                    "inputs": {"openapi": ["openapi"]},
+                    "inputs": {"openapi": ["openapi"], "bdd_design": ["bdd-design"]},
                     "outputs": {
-                        "bdd_design": "bdd-design",
+                        "bdd_design_scaffold": "bdd-design-scaffold",
                         "bindings": "bindings",
                         "executable_features": "executable-features",
                         "cases": "cases",
@@ -161,9 +118,6 @@ paths:
                     },
                     "behavior": {
                         "clean_before_run": True,
-                        "allow_project_fallback": False,
-                        "fail_on_missing_input": True,
-                        "fail_on_invalid_openapi": True,
                         "fail_on_unresolved_binding": True,
                     },
                 },
@@ -173,12 +127,57 @@ paths:
             encoding="utf-8",
         )
 
-        completed = subprocess.run(
+        candidate = subprocess.run(
             [
-                str(PROJECT_ROOT / "venv" / "bin" / "python"),
-                "scripts/run_ai_bdd_pipeline.py",
+                sys.executable,
+                "-m",
+                "bdd_framework",
                 "--config",
                 str(config_path),
+                "binding",
+                "generate",
+            ],
+            cwd=PROJECT_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert candidate.returncode == 0, candidate.stdout + candidate.stderr
+        binding_path = binding_dir / "ping.bindings.yaml"
+        binding_document = yaml.safe_load(binding_path.read_text(encoding="utf-8"))
+        binding = binding_document["bindings"][0]
+        binding["binding_status"] = "confirmed"
+        binding["operations"] = [
+            {
+                "sequence": 1,
+                "operation_id": "getPing",
+                "case_id": "api.ping",
+                "dataset_id": "api.ping.positive",
+                "assertions": [
+                    {"type": "status_code", "expected": 200},
+                    {"type": "jsonpath_equals", "jsonpath": "$.status", "expected": "ok"},
+                    {"type": "schema"},
+                ],
+            }
+        ]
+        binding["review"] = {
+            "confirmed_by": "integration-test",
+            "confirmed_at": "2026-07-10",
+            "notes": "pipeline smoke",
+        }
+        binding_path.write_text(
+            yaml.safe_dump(binding_document, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "bdd_framework",
+                "--config",
+                str(config_path),
+                "pipeline",
             ],
             cwd=PROJECT_ROOT,
             check=False,
@@ -189,7 +188,10 @@ paths:
         assert completed.returncode == 0, completed.stdout + completed.stderr
         compiled = generated_root / "executable-features" / "ping.feature"
         assert compiled.exists()
-        assert '使用数据集 "api.ping.positive" 执行接口用例 "api.ping"' in compiled.read_text(encoding="utf-8")
+        assert (
+            '使用数据集 "api.ping.positive"、操作序号 1 执行接口用例 "api.ping"'
+            in compiled.read_text(encoding="utf-8")
+        )
         quality_dir = report_root / "quality-coverage"
         trace_path = quality_dir / "requirement_execution_trace_matrix.csv"
         with trace_path.open(encoding="utf-8") as file:

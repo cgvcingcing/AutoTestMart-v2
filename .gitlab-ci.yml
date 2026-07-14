@@ -1,0 +1,31 @@
+stages:
+  - verify
+  - package
+
+default:
+  image: python:3.11-slim
+  variables:
+    PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    PIP_NO_INPUT: "1"
+    PYTHONDONTWRITEBYTECODE: "1"
+  before_script:
+    - python -m pip install --upgrade pip
+
+verify:
+  stage: verify
+  script:
+    - python -m pip install -e '.[dev]'
+    - python -m pytest -q
+    - git diff --exit-code -- config/schema/ai-bdd-workspace.schema.json
+
+wheel:
+  stage: package
+  script:
+    - python -m pip install 'build>=1.3,<2'
+    - python -m build
+    - python -m venv /tmp/autotestmart-wheel-check
+    - /tmp/autotestmart-wheel-check/bin/python -m pip install --upgrade pip
+    - /tmp/autotestmart-wheel-check/bin/python -m pip install dist/*.whl
+    - /tmp/autotestmart-wheel-check/bin/autotestmart --help
+    - /tmp/autotestmart-wheel-check/bin/python -c 'import bdd_framework; import bdd_framework.cli; import bdd_framework.behave_support'
+    - if /tmp/autotestmart-wheel-check/bin/python -m pip show SQLAlchemy; then exit 1; fi

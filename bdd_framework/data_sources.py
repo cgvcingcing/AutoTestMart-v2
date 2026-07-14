@@ -24,14 +24,31 @@ def load_external_data() -> dict[str, Any]:
         "tables": {},
     }
     _merge_data(merged, env)
-    for source in env.get("data_sources", []) or []:
-        data = _load_source(source)
-        _merge_data(merged, data)
+    database_runtime = None
+    try:
+        for source in env.get("data_sources", []) or []:
+            if source.get("type") == "sql_query" and database_runtime is None:
+                from bdd_framework.database.runtime import DatabaseRuntime
+                database_runtime = DatabaseRuntime.from_active_workspace()
+            data = _load_source(source, database_runtime=database_runtime)
+            _merge_data(merged, data)
+    finally:
+        if database_runtime is not None:
+            database_runtime.close()
     return merged
 
 
-def _load_source(source: dict[str, Any]) -> dict[str, Any]:
+def _load_source(source: dict[str, Any], database_runtime=None) -> dict[str, Any]:
     source_type = source.get("type")
+    if source_type == "sql_query":
+        if database_runtime is None:
+            raise RuntimeError("sql_query 数据源缺少数据库运行时")
+        query_id = source.get("query_id")
+        if not query_id:
+            raise ValueError(f"sql_query 数据源缺少 query_id：{source.get('name', '<unknown>')}")
+        result = database_runtime.execute(str(query_id), source.get("parameters", {}))
+        return _table_data(source.get("table") or source.get("name") or str(query_id), result.rows)
+
     raw_path = source.get("path")
     if not raw_path:
         raise ValueError(f"外部数据源缺少 path：{source}")
@@ -147,7 +164,7 @@ def _load_excel_file(path: Path, source: dict[str, Any]) -> dict[str, Any]:
     try:
         from openpyxl import load_workbook
     except ImportError as exc:
-        raise ImportError("读取 Excel 数据源需要安装 openpyxl，请执行：pip install -r requirements-bdd.txt") from exc
+        raise ImportError("读取 Excel 数据源需要在当前 Python 环境安装项目依赖 openpyxl") from exc
 
     workbook = load_workbook(path, read_only=True, data_only=True)
     sheet_name = source.get("sheet")

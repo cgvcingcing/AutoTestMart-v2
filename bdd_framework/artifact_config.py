@@ -3,19 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
-
 from bdd_framework.workspace_config import load_workspace_config
-
-
-def artifact_config() -> dict[str, Any]:
-    """Return the validated raw workspace configuration."""
-    return load_workspace_config().raw
-
-
-def external_output_root() -> Path:
-    """Return the external generated-artifact root."""
-    return load_workspace_config().generated_root
 
 
 def clean_before_run() -> bool:
@@ -36,6 +24,11 @@ def normalized_prd_input_paths() -> list[Path]:
     return load_workspace_config().input_paths("normalized_prd")
 
 
+def design_feature_input_paths() -> list[Path]:
+    """Return reviewed design-state Feature inputs from the external input root."""
+    return load_workspace_config().input_paths("bdd_design")
+
+
 def output_clarification_dir() -> Path:
     return load_workspace_config().generated_path("clarification", "clarification")
 
@@ -45,7 +38,8 @@ def output_normalized_prd_dir() -> Path:
 
 
 def output_design_feature_dir() -> Path:
-    return load_workspace_config().generated_path("bdd_design", "bdd-design")
+    """Return the generated, unreviewed design Feature scaffold directory."""
+    return load_workspace_config().generated_path("bdd_design_scaffold", "bdd-design-scaffold")
 
 
 def output_binding_dir() -> Path:
@@ -62,10 +56,6 @@ def output_case_dir() -> Path:
 
 def output_dataset_dir() -> Path:
     return load_workspace_config().generated_path("datasets", "datasets")
-
-
-def output_runtime_dir() -> Path:
-    return load_workspace_config().runtime_root
 
 
 def output_report_dir() -> Path:
@@ -86,3 +76,36 @@ def output_allure_report_dir() -> Path:
 
 def generation_manifest_path() -> Path:
     return load_workspace_config().generated_root / "generation-manifest.yaml"
+
+
+def transport_config() -> dict:
+    return load_workspace_config().transport()
+
+
+def redaction_config() -> dict:
+    return load_workspace_config().redaction()
+
+
+def matching_config() -> dict:
+    return load_workspace_config().matching()
+
+
+def classification_config() -> dict:
+    return load_workspace_config().classification()
+
+
+def ai_provider_config() -> dict:
+    return load_workspace_config().ai()
+
+
+def generation_policy() -> dict:
+    return load_workspace_config().generation()
+
+
+def database_configs() -> dict[str, dict]:
+    """Return named database settings without resolving secrets."""
+    return load_workspace_config().databases()
+
+
+def database_query_input_paths() -> list[Path]:
+    return load_workspace_config().database_query_paths()

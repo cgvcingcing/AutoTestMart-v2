@@ -1,23 +1,29 @@
-version: "1.0"
+version: "2.0"
 
+# All four roots must be outside this repository and must not overlap.
 workspace:
-  input_root: /absolute/path/to/external-workspace/inputs
-  generated_root: /absolute/path/to/external-workspace/generated
-  runtime_root: /absolute/path/to/external-workspace/runtime
-  report_root: /absolute/path/to/external-workspace/reports
+  input_root: /absolute/path/to/autotestmart-workspace/inputs
+  generated_root: /absolute/path/to/autotestmart-workspace/generated
+  runtime_root: /absolute/path/to/autotestmart-workspace/runtime
+  report_root: /absolute/path/to/autotestmart-workspace/reports
 
 inputs:
+  openapi:
+    - openapi
   raw_requirements:
     - requirements/raw
   normalized_prd:
     - requirements/normalized
-  openapi:
-    - openapi
+  bdd_design:
+    - bdd-design
+  # Named SELECT/mutation catalogs and their .sql files. Used only when a database step/source runs.
+  database_queries:
+    - database-queries
 
 outputs:
   clarification: clarification
   normalized_prd: normalized-prd
-  bdd_design: bdd-design
+  bdd_design_scaffold: bdd-design-scaffold
   bindings: bindings
   executable_features: executable-features
   cases: cases
@@ -30,13 +36,127 @@ environment:
   base_url: https://test.example.com
   headers:
     Authorization: Bearer ${TEST_TOKEN}
+  variables:
+    tenant_id: ${TEST_TENANT_ID}
 
+transport:
+  connect_timeout_seconds: 5
+  read_timeout_seconds: 15
+  pool_connections: 10
+  pool_maxsize: 20
+  retry:
+    total: 2
+    backoff_factor: 0.5
+    allowed_methods: [GET, PUT, DELETE, OPTIONS, TRACE]
+    statuses: [429, 502, 503, 504]
+  tls:
+    verify: true
+    # The following paths, when enabled, are resolved under workspace.input_root.
+    # ca_bundle: certificates/ca.pem
+    # client_cert: certificates/client.pem
+    # client_key: certificates/client.key
+  # proxy: http://proxy.example.com:8080
+  trust_env: false
+
+security:
+  redaction:
+    keys:
+      - authorization
+      - proxy-authorization
+      - cookie
+      - set-cookie
+      - x-api-key
+      - api-key
+      - apikey
+      - access-token
+      - access_token
+      - refresh-token
+      - refresh_token
+      - token
+      - password
+      - passwd
+      - secret
+      - client-secret
+      - client_secret
+      - session
+      - sessionid
+      - session_id
+    query_parameters: [access_token, api_key, token]
+    mask: "***REDACTED***"
+    max_text_length: 20000
+    include_response_body: true
+
+matching:
+  candidate_limit: 3
+  minimum_score: 0.18
+  confidence:
+    high: 0.75
+    medium: 0.45
+  weights:
+    text: 1.0
+    keyword: 0.15
+    tag: 0.1
+    operation_id: 0.4
+  dictionaries: []
+
+classification:
+  ui_tags: [ui, frontend, e2e, web, mobile]
+  ui_keywords: [前端, 页面, 展示, 按钮, 卡片, 布局, 文案, ui, 浏览器, 点击, 打开]
+  api_keywords: [接口, 响应, 返回, 状态码, 字段, jsonpath, schema, http, operationid]
+
+ai:
+  # template only creates a reviewable scaffold; it does not claim semantic understanding.
+  provider: template
+  timeout_seconds: 60
+  # For LiteLLM, install .[ai], set provider to litellm, and configure model/api_key_env.
+  # model: openai/gpt-4.1-mini
+  # api_key_env: OPENAI_API_KEY
+  # api_base: https://api.example.com/v1
+
+generation:
+  positive_status: null
+  negative_status_by_reason: {}
+  require_explicit_examples: true
+
+# Engines are created lazily. URLs are accepted only from named environment variables.
+# Read and write use independent credentials. Keep write disabled unless controlled fixture setup/cleanup needs it.
+databases:
+  primary:
+    dialect: mysql
+    url_env: AUTOTESTMART_READ_DB_URL
+    write_enabled: false
+    # When enabling writes, all fields below are mandatory and mutations remain limited to named SQL.
+    # write_url_env: AUTOTESTMART_WRITE_DB_URL
+    # allowed_write_tables: [autotest_fixture]
+    # max_affected_rows: 20
+    # write_guard_env: AUTOTESTMART_ENV
+    # write_guard_allowed_values: [test, development]
+    pool_size: 5
+    max_overflow: 2
+    pool_recycle_seconds: 1800
+    pool_pre_ping: true
+    connect_timeout_seconds: 5
+    read_timeout_seconds: 15
+    max_rows: 1000
+    evidence_max_rows: 20
+
+# Data source paths are resolved under workspace.input_root. No business data is stored in this repository.
 data_sources: []
+# Example shape:
+# data_sources:
+#   - name: external_accounts
+#     type: csv
+#     path: data/accounts.csv
+#     encoding: utf-8-sig
+#   - name: fixture_candidates
+#     type: sql_query
+#     query_id: primary.fixture_by_id
+#     parameters:
+#       fixture_id: ${SEED_FIXTURE_ID}
+#     table: fixture_candidates
+
 dataset_templates: {}
 
 behavior:
   clean_before_run: true
-  allow_project_fallback: false
-  fail_on_missing_input: true
-  fail_on_invalid_openapi: true
   fail_on_unresolved_binding: true

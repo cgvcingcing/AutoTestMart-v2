@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bdd_framework.example_expansion import expand_for_examples
 from bdd_framework.scenario_binding import load_binding_documents
 from bdd_framework.yaml_utils import load_yaml
 
@@ -19,16 +20,19 @@ def build_binding_trace_rows(binding_dir: Path, execution_summary_path: Path) ->
             if not operations:
                 rows.append(_base_row(binding_path, binding, document))
                 continue
+            examples = binding.get("examples", []) or []
             for index, operation in enumerate(operations, start=1):
-                row = _base_row(binding_path, binding, document)
-                row.update(_operation_fields(binding, operation, index))
-                matched = _match_executions(
-                    executions,
-                    row["scenario_name"],
-                    str(operation.get("case_id", "")),
-                )
-                _merge_execution(row, matched)
-                rows.append(row)
+                for expanded_operation, example_index in expand_for_examples(operation, examples):
+                    row = _base_row(binding_path, binding, document)
+                    row.update(_operation_fields(binding, expanded_operation, index))
+                    if example_index is not None:
+                        row["example_index"] = example_index + 1
+                    matched = _match_executions(
+                        executions,
+                        row,
+                    )
+                    _merge_execution(row, matched)
+                    rows.append(row)
     return rows
 
 
@@ -46,6 +50,7 @@ def build_candidate_debug_rows(binding_dir: Path) -> list[dict[str, Any]]:
                 row.update(
                     {
                         "operation_sequence": index,
+                        "source_id": candidate.get("source_id", ""),
                         "operation_id": candidate.get("operation_id", ""),
                         "method": candidate.get("method", ""),
                         "path": candidate.get("path", ""),
@@ -78,6 +83,7 @@ def _base_row(binding_path: Path, binding: dict[str, Any], document: dict[str, A
         "binding_status": status,
         "binding_file": str(binding_path),
         "operation_sequence": "",
+        "source_id": "",
         "operation_id": "",
         "method": "",
         "path": "",
@@ -95,6 +101,9 @@ def _base_row(binding_path: Path, binding: dict[str, Any], document: dict[str, A
         "input_data": "",
         "quality_coverage": f"scope={scope}; binding={status}",
         "http_status_code": "",
+        "execution_id": "",
+        "framework_version": document.get("framework_version", ""),
+        "schema_version": document.get("schema_version", document.get("version", "")),
         "id": scenario.get("scenario_id", ""),
         "title": scenario.get("name", ""),
         "unresolved": "；".join(binding.get("unresolved", []) or []),
@@ -105,6 +114,7 @@ def _operation_fields(binding: dict[str, Any], operation: dict[str, Any], index:
     candidate = _candidate_for_operation(binding, operation)
     return {
         "operation_sequence": operation.get("sequence", index),
+        "source_id": operation.get("source_id") or candidate.get("source_id", ""),
         "operation_id": operation.get("operation_id") or candidate.get("operation_id", ""),
         "method": operation.get("method") or candidate.get("method", ""),
         "path": operation.get("path") or candidate.get("path", ""),
@@ -136,20 +146,21 @@ def _load_executions(path: Path) -> list[dict[str, Any]]:
     return executions if isinstance(executions, list) else []
 
 
-def _match_executions(executions: list[dict[str, Any]], scenario_name: str, case_id: str) -> list[dict[str, Any]]:
-    return [
-        item
-        for item in executions
-        if scenario_name in _scenario_keys(str(item.get("scenario", "")))
-        and (not case_id or item.get("case_id") == case_id)
-    ]
-
-
-def _scenario_keys(execution_name: str) -> list[str]:
-    keys = [execution_name] if execution_name else []
-    if " -- @" in execution_name:
-        keys.append(execution_name.split(" -- @", 1)[0])
-    return keys
+def _match_executions(executions: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, Any]]:
+    def matches(item: dict[str, Any]) -> bool:
+        identity = item.get("operation", {}) or {}
+        return (
+            bool(row.get("scenario_id"))
+            and str(item.get("scenario_id", "")) == str(row["scenario_id"])
+            and int(item.get("operation_sequence", 0) or 0) == int(row.get("operation_sequence", 0) or 0)
+            and item.get("case_id") == row.get("case_id")
+            and (not row.get("dataset_id") or item.get("dataset_id") == row.get("dataset_id"))
+            and identity.get("source_id") == row.get("source_id")
+            and identity.get("operation_id") == row.get("operation_id")
+            and str(identity.get("method", "")).upper() == str(row.get("method", "")).upper()
+            and identity.get("path") == row.get("path")
+        )
+    return [item for item in executions if matches(item)]
 
 
 def _merge_execution(row: dict[str, Any], executions: list[dict[str, Any]]) -> None:
@@ -167,6 +178,8 @@ def _merge_execution(row: dict[str, Any], executions: list[dict[str, Any]]) -> N
     row["execution_status"] = status
     row["dataset_id"] = _join_unique(item.get("dataset_id") for item in executions) or row.get("dataset_id", "")
     row["http_status_code"] = _join_unique(item.get("http_status_code") for item in executions)
+    row["execution_id"] = _join_unique(item.get("execution_id") for item in executions)
+    row["framework_version"] = _join_unique(item.get("framework_version") for item in executions) or row.get("framework_version", "")
     row["actual_result"] = _join_unique(
         f"HTTP {item.get('http_status_code')}; scenario {status}"
         if item.get("http_status_code") is not None
@@ -174,7 +187,9 @@ def _merge_execution(row: dict[str, Any], executions: list[dict[str, Any]]) -> N
         for item in executions
     )
     row["assertion_result"] = "通过" if status == "passed" else ("未执行" if status == "not_run" else "不通过")
-    row["failure_root_cause"] = _join_unique(item.get("failure_message") for item in executions)
+    row["failure_root_cause"] = _join_unique(
+        item.get("failure_message") or item.get("error_message") for item in executions
+    )
     row["failed_step"] = _join_unique(item.get("failed_step") for item in executions)
     row["input_data"] = _join_unique(_request_summary(item.get("request", {}) or {}) for item in executions)
 

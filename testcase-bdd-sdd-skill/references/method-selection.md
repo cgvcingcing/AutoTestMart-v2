@@ -1,123 +1,123 @@
-# Test Design Method Selection Reference
+# 测试设计方法选择参考
 
-## Decision Heuristics
+## 决策启发规则
 
-Use this file when a requirement contains multiple testing dimensions and method selection needs to be explicit.
+当需求包含多个测试维度、需要明确说明方法选择依据时，使用本文件。
 
-## Method Selection Matrix
+## 方法选择矩阵
 
-| Requirement signal | Example | Main method | Add-on methods |
+| 需求信号 | 示例 | 主要方法 | 补充方法 |
 | --- | --- | --- | --- |
-| Required/optional fields | phone is required | Equivalence Partitioning | Error Guessing |
-| Format constraints | email format, phone format | Equivalence Partitioning | Boundary Value |
-| Min/max range | amount must be 100-5000 | Boundary Value | Equivalence Partitioning |
-| Length limit | password 8-20 chars | Boundary Value | Error Guessing |
-| Multiple conditions decide result | member + amount + valid coupon | Decision Table | Boundary Value |
-| Conditions have dependency/exclusion | A and B cannot both be true | Cause-Effect Graph | Decision Table |
-| Complete user journey | order to payment to shipping | Scenario Testing | Error Guessing |
-| Object status changes | pending to approved to rejected | State Transition | Decision Table |
-| Many parameter dimensions | browser, role, region, payment | Pairwise / Orthogonal | Risk-based cases |
-| Historical defects | duplicate refund, delayed callback | Error Guessing | Regression Testing |
-| Unclear UX / new feature | vague interaction behavior | Exploratory Testing | Scenario Testing |
+| 必填/选填字段 | 手机号必填 | 等价类划分（Equivalence Partitioning） | 错误推测 |
+| 格式约束 | 邮箱格式、手机号格式 | 等价类划分 | 边界值分析 |
+| 最小值/最大值范围 | 金额必须为 100-5000 | 边界值分析（Boundary Value Analysis） | 等价类划分 |
+| 长度限制 | 密码长度为 8-20 个字符 | 边界值分析 | 错误推测 |
+| 多个条件决定结果 | 会员 + 金额 + 有效优惠券 | 判定表（Decision Table） | 边界值分析 |
+| 条件存在依赖/互斥 | A 与 B 不能同时成立 | 因果图（Cause-Effect Graph） | 判定表 |
+| 完整用户旅程 | 下单到付款再到发货 | 场景法（Scenario Testing） | 错误推测 |
+| 对象状态变化 | 待审批到通过或驳回 | 状态迁移法（State Transition Testing） | 判定表 |
+| 参数维度很多 | 浏览器、角色、区域、支付方式 | 成对组合/正交法（Pairwise/Orthogonal） | 基于风险的用例 |
+| 历史缺陷 | 重复退款、回调延迟 | 错误推测（Error Guessing） | 回归测试 |
+| 交互不明确/新功能 | 模糊的交互行为 | 探索式测试（Exploratory Testing） | 场景法 |
 
-## Recommended Combinations
+## 推荐组合
 
-### Form or API Validation
+### 表单或 API 校验
 
-Use:
-
-```text
-Equivalence Partitioning + Boundary Value + Error Guessing
-```
-
-Generate:
-
-- Valid classes
-- Invalid classes
-- Empty values
-- Boundary values
-- Invalid formats
-- Special characters
-
-### Business Rule
-
-Use:
+使用：
 
 ```text
-Decision Table + Boundary Value + Equivalence Partitioning + Error Guessing
+等价类划分 + 边界值分析 + 错误推测
 ```
 
-Generate:
+产出：
 
-- All important condition-result combinations
-- Boundary-triggered rule changes
-- Negative and conflicting combinations
-- Rule priority scenarios
+- 有效等价类；
+- 无效等价类；
+- 空值；
+- 边界值；
+- 非法格式；
+- 特殊字符。
 
-### Business Workflow
+### 业务规则
 
-Use:
+使用：
 
 ```text
-Scenario Testing + State Transition + Error Guessing
+判定表 + 边界值分析 + 等价类划分 + 错误推测
 ```
 
-Generate:
+产出：
 
-- Main flow
-- Alternative flow
-- Exception flow
-- Interrupted flow
-- Retry / duplicate / timeout cases
+- 所有重要的条件—结果组合；
+- 由边界触发的规则变化；
+- 反向和冲突组合；
+- 规则优先级 Scenario。
 
-### State Lifecycle
+### 业务流程
 
-Use:
+使用：
 
 ```text
-State Transition + Decision Table + Error Guessing
+场景法 + 状态迁移法 + 错误推测
 ```
 
-Generate:
+产出：
 
-- Valid transitions
-- Invalid transitions
-- Repeated operation
-- Out-of-order operation
-- Recovery from intermediate states
+- 主流程；
+- 备选流程；
+- 异常流程；
+- 中断流程；
+- 重试、重复和超时用例。
 
-### Many Parameters
+### 状态生命周期
 
-Use:
+使用：
 
 ```text
-Pairwise or Orthogonal Array + Risk-based supplement
+状态迁移法 + 判定表 + 错误推测
 ```
 
-Generate:
+产出：
 
-- Pairwise coverage combinations
-- High-risk full combinations
-- Compatibility scenarios
+- 合法迁移；
+- 非法迁移；
+- 重复操作；
+- 乱序操作；
+- 中间状态恢复。
 
-## Selection Rules
+### 多参数组合
 
-1. If there are input constraints, always include equivalence classes.
-2. If there are numeric/date/length boundaries, always include boundary values.
-3. If multiple conditions decide one result, use a decision table.
-4. If behavior spans multiple steps, use scenario testing.
-5. If the subject has statuses, use state transition.
-6. If combinations explode, use pairwise or orthogonal methods.
-7. If defects are likely despite no explicit rule, add error guessing.
-8. Do not generate a method just because it is common; tie it to requirement evidence.
+使用：
 
-## Observability and Automation Scope
+```text
+成对组合或正交法 + 基于风险的补充用例
+```
 
-Method selection defines which business risks to test; it does not bind a scenario to an API operation. After cases are designed, classify each scenario independently:
+产出：
 
-- `@api` for a result directly observable in one API response.
-- `@api-indirect` for a result that needs an API sequence or follow-up query.
-- `@e2e-pending` for a UI/device-only result that the current API stage cannot prove.
-- `@unresolved` when the observability boundary or expected result is still unclear.
+- 成对覆盖组合；
+- 高风险全组合；
+- 兼容性 Scenario。
 
-If one business flow contains both API and UI expectations, split it into separate scenarios before assigning scope. Keep all case IDs, datasets, URLs, operation IDs, JSONPath assertions, and generic execution steps out of the design output; those belong to the downstream reviewed Binding and compilation stages.
+## 选择规则
+
+1. 存在输入约束时，始终包含等价类。
+2. 存在数值、日期或长度边界时，始终包含边界值。
+3. 多个条件共同决定一个结果时，使用判定表。
+4. 行为跨越多个步骤时，使用场景法。
+5. 被测对象具有状态时，使用状态迁移法。
+6. 组合数量爆炸时，使用成对组合或正交法。
+7. 即使没有显式规则，只要缺陷风险较高，也应补充错误推测。
+8. 不得因为某种方法常见就机械使用；必须关联到需求证据。
+
+## 可观测性与自动化范围
+
+测试方法决定需要验证哪些业务风险，但不负责把 Scenario 绑定到 API operation。完成用例设计后，应独立划分每个 Scenario：
+
+- `@api`：结果可以通过单个 API 响应直接观察。
+- `@api-indirect`：结果需要 API 序列或后续查询才能观察。
+- `@e2e-pending`：结果只能通过 UI/设备观察，当前 API 阶段无法证明。
+- `@unresolved`：可观测边界或预期结果仍不明确。
+
+如果一个业务流程同时包含 API 与 UI 预期，应先拆成不同 Scenario，再分配 scope。所有 Case ID、Dataset、URL、operation ID、JSONPath 断言和通用执行步骤都必须留在设计态输出之外；它们属于下游人工评审 Binding 和编译阶段。
