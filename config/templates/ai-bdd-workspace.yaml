@@ -1,0 +1,162 @@
+version: "2.0"
+
+# 四个根目录都必须位于本仓库之外，并且不能相同或相互嵌套。
+workspace:
+  input_root: /absolute/path/to/autotestmart-workspace/inputs
+  generated_root: /absolute/path/to/autotestmart-workspace/generated
+  runtime_root: /absolute/path/to/autotestmart-workspace/runtime
+  report_root: /absolute/path/to/autotestmart-workspace/reports
+
+inputs:
+  openapi:
+    - openapi
+  raw_requirements:
+    - requirements/raw
+  normalized_prd:
+    - requirements/normalized
+  bdd_design:
+    - bdd-design
+  # 命名 SELECT/变更目录及其 .sql 文件；仅在数据库步骤或数据源运行时使用。
+  database_queries:
+    - database-queries
+
+outputs:
+  clarification: clarification
+  normalized_prd: normalized-prd
+  bdd_design_scaffold: bdd-design-scaffold
+  bindings: bindings
+  executable_features: executable-features
+  cases: cases
+  datasets: datasets
+  quality_reports: quality-coverage
+  allure_results: allure-results
+  allure_report: allure-report
+
+environment:
+  base_url: https://test.example.com
+  headers:
+    Authorization: Bearer ${TEST_TOKEN}
+  variables:
+    tenant_id: ${TEST_TENANT_ID}
+
+transport:
+  connect_timeout_seconds: 5
+  read_timeout_seconds: 15
+  pool_connections: 10
+  pool_maxsize: 20
+  retry:
+    total: 2
+    backoff_factor: 0.5
+    allowed_methods: [GET, PUT, DELETE, OPTIONS, TRACE]
+    statuses: [429, 502, 503, 504]
+  tls:
+    verify: true
+    # 以下路径启用后均相对于 workspace.input_root 解析。
+    # ca_bundle: certificates/ca.pem
+    # client_cert: certificates/client.pem
+    # client_key: certificates/client.key
+  # proxy: http://proxy.example.com:8080
+  trust_env: false
+
+security:
+  redaction:
+    keys:
+      - authorization
+      - proxy-authorization
+      - cookie
+      - set-cookie
+      - x-api-key
+      - api-key
+      - apikey
+      - access-token
+      - access_token
+      - refresh-token
+      - refresh_token
+      - token
+      - password
+      - passwd
+      - secret
+      - client-secret
+      - client_secret
+      - session
+      - sessionid
+      - session_id
+    query_parameters: [access_token, api_key, token]
+    mask: "***REDACTED***"
+    max_text_length: 20000
+    include_response_body: true
+
+matching:
+  candidate_limit: 3
+  minimum_score: 0.18
+  confidence:
+    high: 0.75
+    medium: 0.45
+  weights:
+    text: 1.0
+    keyword: 0.15
+    tag: 0.1
+    operation_id: 0.4
+  dictionaries: []
+
+classification:
+  ui_tags: [ui, frontend, e2e, web, mobile]
+  ui_keywords: [前端, 页面, 展示, 按钮, 卡片, 布局, 文案, ui, 浏览器, 点击, 打开]
+  api_keywords: [接口, 响应, 返回, 状态码, 字段, jsonpath, schema, http, operationid]
+
+ai:
+  # template 只创建可评审脚手架，不声称已经完成语义理解。
+  provider: template
+  timeout_seconds: 60
+  # 使用 LiteLLM 时安装 .[ai]，将 provider 设为 litellm，并配置 model/api_key_env。
+  # model: openai/gpt-4.1-mini
+  # api_key_env: OPENAI_API_KEY
+  # api_base: https://api.example.com/v1
+
+generation:
+  positive_status: null
+  negative_status_by_reason: {}
+  require_explicit_examples: true
+
+# Engine 按需创建；连接 URL 只能来自具名环境变量。
+# 读写使用独立凭据，url_env 与 write_url_env 不得同名。仅在受控测试数据准备/清理需要时启用写能力。
+databases:
+  primary:
+    dialect: mysql
+    url_env: AUTOTESTMART_READ_DB_URL
+    write_enabled: false
+    # 启用写能力时，下列字段全部必填，且变更仍仅限命名 SQL。
+    # write_url_env: AUTOTESTMART_WRITE_DB_URL
+    # allowed_write_tables: [autotest_records]
+    # max_affected_rows: 20
+    # write_guard_env: AUTOTESTMART_ENV
+    # write_guard_allowed_values: [test, development]
+    pool_size: 5
+    max_overflow: 2
+    pool_recycle_seconds: 1800
+    pool_pre_ping: true
+    connect_timeout_seconds: 5
+    read_timeout_seconds: 15
+    max_rows: 1000
+    evidence_max_rows: 20
+
+# 数据源路径相对于 workspace.input_root 解析；本仓库不保存业务数据。
+data_sources: []
+# 配置结构示意：
+# data_sources:
+#   - name: external_accounts
+#     type: csv
+#     path: data/accounts.csv
+#     encoding: utf-8-sig
+#   - name: test_record_candidates
+#     type: sql_query
+#     query_id: primary.test_record_by_id
+#     parameters:
+#       record_id: ${SEED_RECORD_ID}
+#     table: test_record_candidates
+
+dataset_templates: {}
+
+behavior:
+  clean_before_run: true
+  fail_on_unresolved_binding: true

@@ -2,10 +2,10 @@
 
 import json
 
-import allure
 from behave import then, when
 
-from bdd_framework.template import render_value
+from bdd_framework.behave_support.attachments import attach_json
+from bdd_framework.runtime.templates import render_value
 
 
 @when('执行数据库命名查询 "{query_id}"')
@@ -141,7 +141,7 @@ def _runtime(context):
     if runtime is None:
         from bdd_framework.database.runtime import DatabaseRuntime
 
-        runtime = DatabaseRuntime.from_active_workspace()
+        runtime = DatabaseRuntime(context.ai_bdd["workspace"])
         context.ai_bdd["database_runtime"] = runtime
     return runtime
 
@@ -179,6 +179,7 @@ def _store_result(context, result, assertion=None, attempts=1):
         assertion=assertion,
         attempts=attempts,
         evidence_max_rows=runtime.evidence_max_rows(result.database),
+        workspace=context.ai_bdd["workspace"],
     )
     evidence.update({
         "scenario_id": context.scenario_state.get("scenario_id", ""),
@@ -187,17 +188,13 @@ def _store_result(context, result, assertion=None, attempts=1):
     context.ai_bdd["last_database_result"] = result
     context.ai_bdd["database_evidence"].append(evidence)
     context.scenario_state["database_queries"].append(evidence)
-    allure.attach(
-        json.dumps(evidence, ensure_ascii=False, indent=2),
-        name=f"{result.query_id} database evidence",
-        attachment_type=allure.attachment_type.JSON,
-    )
+    attach_json(evidence, name=f"{result.query_id} database evidence")
 
 
 def _store_mutation_result(context, result):
     from bdd_framework.database.evidence import build_mutation_evidence
 
-    evidence = build_mutation_evidence(result)
+    evidence = build_mutation_evidence(result, workspace=context.ai_bdd["workspace"])
     evidence.update({
         "scenario_id": context.scenario_state.get("scenario_id", ""),
         "scenario_name": context.scenario_state.get("scenario_name", ""),
@@ -206,11 +203,7 @@ def _store_mutation_result(context, result):
     context.ai_bdd["last_database_mutation"] = result
     context.ai_bdd["database_mutation_evidence"].append(evidence)
     context.scenario_state["database_mutations"].append(evidence)
-    allure.attach(
-        json.dumps(evidence, ensure_ascii=False, indent=2),
-        name=f"{result.mutation_id} database mutation evidence",
-        attachment_type=allure.attachment_type.JSON,
-    )
+    attach_json(evidence, name=f"{result.mutation_id} database mutation evidence")
 
 
 def _mark_last_evidence_assertion(context, assertion):

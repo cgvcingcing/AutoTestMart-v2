@@ -6,7 +6,7 @@ from typing import Any, Callable
 import pytest
 import yaml
 
-from bdd_framework.workspace_config import configure_workspace
+from bdd_framework.config.workspace import configure_workspace
 
 
 PING_OPENAPI = """openapi: 3.0.3
@@ -62,7 +62,7 @@ def workspace_factory(tmp_path: Path, monkeypatch) -> Callable[..., dict[str, Pa
         config_path.write_text(
             yaml.safe_dump(
                 {
-                    "version": "1.0",
+                    "version": "2.0",
                     "workspace": {
                         "input_root": str(roots["inputs"]),
                         "generated_root": str(roots["generated"]),

@@ -109,9 +109,11 @@ description: 分析产品或软件需求，依据需求证据选择测试设计�
 
 ```text
 已评审的设计态 Gherkin
+  + OpenAPI operation index
   → candidate Binding
   → 具备完整 operation identity 的人工确认 operations
-  → Case/Dataset 校验
+  + OpenAPI 生成的 Case/Dataset
+  → 严格校验与编译
   → 编译后的可执行 Feature
   → 执行与严格报告
 ```

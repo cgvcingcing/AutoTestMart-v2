@@ -8,7 +8,7 @@ from bdd_framework.database.assertions import poll_until_assertion
 from bdd_framework.database.engine_registry import EngineRegistry
 from bdd_framework.database.executor import MutationResult, QueryExecutor, QueryResult
 from bdd_framework.database.query_catalog import QueryCatalog
-from bdd_framework.workspace_config import WorkspaceConfig, load_workspace_config
+from bdd_framework.config.workspace import WorkspaceConfig
 
 
 class DatabaseRuntime:
@@ -32,10 +32,6 @@ class DatabaseRuntime:
                         f"命名变更 {query_id} 的目标表不在数据库白名单：{statement.target_table}"
                     )
         self.executor = QueryExecutor(self.registry, self.catalog)
-
-    @classmethod
-    def from_active_workspace(cls) -> "DatabaseRuntime":
-        return cls(load_workspace_config())
 
     def execute(self, query_id: str, parameters: dict[str, Any] | None = None) -> QueryResult:
         return self.executor.execute(query_id, parameters)

@@ -1,0 +1,1 @@
+"""External workspace configuration contracts."""

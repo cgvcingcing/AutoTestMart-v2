@@ -51,10 +51,10 @@ class EngineRegistry:
             )
         try:
             url = make_url(raw_url)
-        except Exception as exc:
+        except Exception:
             raise DatabaseConfigurationError(
                 f"数据库 {database} 的连接环境变量不是有效 SQLAlchemy URL：{url_env}"
-            ) from exc
+            ) from None
 
         expected_dialect = str(config.get("dialect", "mysql"))
         actual_dialect = url.get_backend_name()
@@ -86,10 +86,10 @@ class EngineRegistry:
                 connect_args=connect_args,
                 future=True,
             )
-        except Exception as exc:
+        except Exception:
             raise DatabaseConfigurationError(
                 f"数据库 {database} Engine 创建失败，请检查 {url_env} 与驱动配置"
-            ) from exc
+            ) from None
 
     @staticmethod
     def _validate_write_boundary(database: str, config: dict[str, Any]) -> None:

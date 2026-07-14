@@ -13,6 +13,8 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[dev]'
 ```
 
+`dev` 已包含契约测试、数据库、Excel、报告和测试依赖。发布 wheel 的默认安装只提供 HTTP/BDD 核心能力；生产环境按需安装 `ai`、`contract`、`database`、`excel`、`reporting` 或 `full` extra。
+
 如使用 LiteLLM：
 
 ```bash
@@ -39,13 +41,13 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 
 `input_root`、`generated_root`、`runtime_root`、`report_root` 必须互相隔离，不能相同或嵌套。
 
-复制完整 v2 示例：
+复制完整 v2 配置模板：
 
 ```bash
-cp config/examples/ai-bdd-workspace.example.yaml /external/autotestmart/ai-bdd.yaml
+cp config/templates/ai-bdd-workspace.yaml /external/autotestmart/ai-bdd.yaml
 ```
 
-配置中的 `${ENV_NAME}` 在加载时展开；缺失环境变量会立即失败。真实 token、证书和代理配置只能来自外部配置或环境。
+配置中的 `${ENV_NAME}` 在加载时展开；缺失环境变量会立即失败。真实 token、证书和代理配置只能来自外部配置或环境。`environment.base_url` 只允许 http/https 基础地址与可选路径，不得包含 userinfo、query 或 fragment；认证信息必须通过外置 header 注入，动态参数由 Case/Dataset 提供。
 
 ## 3. 命令约定
 
@@ -73,7 +75,7 @@ $ATM --config "$CFG" prepare
 
 ```bash
 $ATM --config "$CFG" scaffold
-$ATM --config "$CFG" scaffold /external/autotestmart/inputs/requirements/raw/example.md --name example
+$ATM --config "$CFG" scaffold /external/autotestmart/inputs/requirements/raw/requirement.md --name requirement
 ```
 
 - raw requirement 会生成 clarification、normalized PRD 和 BDD scaffold。
@@ -94,6 +96,7 @@ $ATM --config "$CFG" generate --source-id SOURCE --operation-id OPERATION
 - openapi-spec-validator 先验证原始文档。
 - operation identity 为 `source_id + operation_id + method + path`；缺失 operationId 时生成稳定 ID。
 - 支持本地 `$ref` 和用于生成的保守 `allOf` 合并。
+- 外部或循环 `$ref`、无效 JSON Pointer、`oneOf`、`anyOf` 和 `discriminator` 在生成阶段明确失败，不做猜测性降级。
 - JSON、form-urlencoded、multipart 分别写入对应请求字段。
 - 无显式 `example/default/const/enum` 的被引用请求字段进入 `unresolved_fields`。
 - binary multipart 字段不会在项目中生成固定文件。
@@ -133,6 +136,7 @@ $ATM --config "$CFG" compile
 ```bash
 $ATM --config "$CFG" run
 $ATM --config "$CFG" run --tags '@smoke'
+$ATM --config "$CFG" run --allure
 $ATM --config "$CFG" run --no-allure
 ```
 
@@ -141,7 +145,7 @@ $ATM --config "$CFG" run --no-allure
 - StrictUndefined 在发送请求前阻断缺失模板变量。
 - openapi-core 使用原始外置 OpenAPI 对 prepared request 和真实 response 做 operation 级校验。
 - 每个 operation 生成独立 `execution_id`；请求构造失败也保留带 `error_stage` 的 Execution 记录。
-- 默认生成外置 Allure results；`--no-allure` 可关闭。
+- 默认不启用 Allure；安装 `autotestmart[reporting]` 后使用 `--allure` 显式生成外置 Allure results，`--no-allure` 用于明确关闭。
 
 ### 3.7 报告
 
@@ -167,7 +171,7 @@ $ATM --config "$CFG" contract
 $ATM --config "$CFG" contract --checks all
 ```
 
-Schemathesis 是补充式契约探索，不替代人工确认的业务 Binding。控制台命令中的 header 值会脱敏，NDJSON 写入外置报告目录。
+Schemathesis 是补充式契约探索，不替代人工确认的业务 Binding。`environment.base_url` 和 `contract --base-url` 使用同一安全门禁，均不得包含 userinfo、query 或 fragment。控制台命令中的 header 值、URL userinfo 与敏感 query/fragment 参数会脱敏，NDJSON 写入外置报告目录。
 
 ### 3.9 清理
 
@@ -199,7 +203,7 @@ validate → prepare → scaffold（可选）→ 人工评审设计态 Gherkin
 | Case/Dataset identity 不一致 | 重新生成资产并修正 Binding |
 | `unresolved_fields` 非空 | 从外部数据或人工评审提供明确值 |
 | 请求未发出 | 检查 StrictUndefined、TLS、代理和外部数据 |
-| 无 Schemathesis | 在当前外置 Python 环境安装项目依赖 |
+| 无 Schemathesis | 在当前外置 Python 环境安装 `autotestmart[contract]`；仓库开发环境可安装 `.[dev]` |
 
 ## 6. 入口约束
 

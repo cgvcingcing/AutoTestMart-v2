@@ -18,6 +18,19 @@ verify:
     - python -m pytest -q
     - git diff --exit-code -- config/schema/ai-bdd-workspace.schema.json
 
+database-integration:
+  stage: verify
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: "tcp://docker:2375"
+    DOCKER_TLS_CERTDIR: ""
+    AUTOTESTMART_RUN_MYSQL_INTEGRATION: "1"
+  script:
+    - python -m pip install -e '.[test,database,test-database]'
+    - python -m pytest -q tests/integration/test_database_mysql.py
+
 wheel:
   stage: package
   script:
@@ -29,3 +42,6 @@ wheel:
     - /tmp/autotestmart-wheel-check/bin/autotestmart --help
     - /tmp/autotestmart-wheel-check/bin/python -c 'import bdd_framework; import bdd_framework.cli; import bdd_framework.behave_support'
     - if /tmp/autotestmart-wheel-check/bin/python -m pip show SQLAlchemy; then exit 1; fi
+    - if /tmp/autotestmart-wheel-check/bin/python -m pip show openpyxl; then exit 1; fi
+    - if /tmp/autotestmart-wheel-check/bin/python -m pip show schemathesis; then exit 1; fi
+    - if /tmp/autotestmart-wheel-check/bin/python -m pip show allure-behave; then exit 1; fi

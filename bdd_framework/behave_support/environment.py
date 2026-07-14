@@ -4,18 +4,21 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from bdd_framework import __version__
-from bdd_framework.artifact_config import output_quality_report_dir
+from bdd_framework.config.workspace import load_workspace_config
 from bdd_framework.domain import ArtifactNames, ExecutionRecord, ExecutionStatus
-from bdd_framework.generation_manifest import record_generated
-from bdd_framework.redaction import redact_data
-from bdd_framework.yaml_utils import dump_yaml
+from bdd_framework.infrastructure.manifest import record_generated
+from bdd_framework.config.redaction import redact_data
+from bdd_framework.infrastructure.yaml import dump_yaml
 
 
 def before_all(context):
+    workspace = load_workspace_config()
     context.ai_bdd = {
+        "workspace": workspace,
         "params": {}, "last_response": None, "last_execution": None,
         "last_case_id": None, "last_dataset_id": None,
         "last_database_result": None, "last_database_mutation": None, "database_runtime": None,
+        "api_runner": None,
         "trace": [], "executions": [], "execution_errors": [], "database_evidence": [],
         "database_mutation_evidence": [],
     }
@@ -23,6 +26,9 @@ def before_all(context):
 
 def before_scenario(context, scenario):
     runtime_params = _scenario_runtime_params()
+    previous_runner = context.ai_bdd.get("api_runner")
+    _close_resource(previous_runner)
+    context.ai_bdd["api_runner"] = None
     context.ai_bdd.update({
         "params": runtime_params, "last_response": None, "last_execution": None,
         "last_case_id": None, "last_dataset_id": None,
@@ -35,49 +41,64 @@ def before_scenario(context, scenario):
 
 
 def after_scenario(context, scenario):
-    status = _execution_status(getattr(scenario, "status", "unknown"))
-    failed_step, failure_message = _failure_details(scenario)
-    scenario_id = context.scenario_state.get("scenario_id", "")
-    for result in context.scenario_state.get("steps", []):
-        operation = result.get("operation")
-        if not scenario_id or not operation:
-            context.ai_bdd["execution_errors"].append({
-                "scenario_id": scenario_id, "case_id": result.get("case_id"),
-                "dataset_id": result.get("dataset_id"), "error_stage": result.get("error_stage", "trace"),
-                "error_message": result.get("error_message") or "执行记录缺少 scenario_id/operation identity",
-            })
-            continue
-        record = ExecutionRecord(
-            scenario_id=scenario_id,
-            operation_sequence=result["operation_sequence"], operation=operation,
-            case_id=result["case_id"], dataset_id=result.get("dataset_id"),
-            scenario_status=status, http_status_code=result.get("status_code"),
-            failed_step=failed_step, failure_message=failure_message,
-            request=result.get("request", {}), response_headers=result.get("response_headers", {}),
-            response_media_type=result.get("response_media_type", ""), source=result.get("source", "http"),
-            error_stage=result.get("error_stage", ""), error_message=result.get("error_message", ""),
-            framework_version=__version__,
-        )
-        context.ai_bdd["executions"].append(record.model_dump(mode="json"))
+    try:
+        status = _execution_status(getattr(scenario, "status", "unknown"))
+        failed_step, failure_message = _failure_details(scenario)
+        scenario_id = context.scenario_state.get("scenario_id", "")
+        for result in context.scenario_state.get("steps", []):
+            operation = result.get("operation")
+            if not scenario_id or not operation:
+                context.ai_bdd["execution_errors"].append({
+                    "scenario_id": scenario_id, "case_id": result.get("case_id"),
+                    "dataset_id": result.get("dataset_id"), "error_stage": result.get("error_stage", "trace"),
+                    "error_message": result.get("error_message") or "执行记录缺少 scenario_id/operation identity",
+                })
+                continue
+            record = ExecutionRecord(
+                scenario_id=scenario_id,
+                operation_sequence=result["operation_sequence"], operation=operation,
+                case_id=result["case_id"], dataset_id=result.get("dataset_id"),
+                scenario_status=status, http_status_code=result.get("status_code"),
+                failed_step=failed_step, failure_message=failure_message,
+                request=result.get("request", {}), response_headers=result.get("response_headers", {}),
+                response_media_type=result.get("response_media_type", ""), source=result.get("source", "http"),
+                error_stage=result.get("error_stage", ""), error_message=result.get("error_message", ""),
+                framework_version=__version__,
+            )
+            context.ai_bdd["executions"].append(record.model_dump(mode="json"))
+    finally:
+        _close_resource(context.ai_bdd.get("api_runner"))
+        context.ai_bdd["api_runner"] = None
 
 
 def after_all(context):
-    output = output_quality_report_dir() / ArtifactNames.EXECUTION_SUMMARY
+    workspace = context.ai_bdd["workspace"]
+    output = workspace.quality_report_dir() / ArtifactNames.EXECUTION_SUMMARY
     runtime = context.ai_bdd.get("database_runtime")
     try:
         dump_yaml(output, {
             "schema_version": "2.0", "framework_version": __version__,
-            "executions": redact_data(context.ai_bdd.get("executions", [])),
-            "database_evidence": redact_data(context.ai_bdd.get("database_evidence", [])),
-            "database_mutation_evidence": redact_data(
-                context.ai_bdd.get("database_mutation_evidence", [])
+            "executions": redact_data(context.ai_bdd.get("executions", []), workspace=workspace),
+            "database_evidence": redact_data(
+                context.ai_bdd.get("database_evidence", []), workspace=workspace
             ),
-            "errors": redact_data(context.ai_bdd.get("execution_errors", [])),
+            "database_mutation_evidence": redact_data(
+                context.ai_bdd.get("database_mutation_evidence", []), workspace=workspace
+            ),
+            "errors": redact_data(context.ai_bdd.get("execution_errors", []), workspace=workspace),
         })
-        record_generated([output], "behave_execution_summary")
+        record_generated([output], "behave_execution_summary", workspace=workspace)
     finally:
+        _close_resource(context.ai_bdd.get("api_runner"))
         if runtime is not None:
             runtime.close()
+
+
+def _close_resource(resource):
+    if resource is not None:
+        close = getattr(resource, "close", None)
+        if close is not None:
+            close()
 
 
 def _execution_status(status):

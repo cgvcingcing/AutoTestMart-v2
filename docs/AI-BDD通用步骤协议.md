@@ -56,6 +56,7 @@ path: /products/{productId}
 ```yaml
 version: "2.0"
 schema_version: "2.0"
+framework_version: "2.0.0"
 source_feature: product.feature
 bindings:
   - requirement:
@@ -146,7 +147,7 @@ Case 不保存响应 Schema。schema 断言在运行时根据 Case 的 operation
 那么 响应应符合 OpenAPI operation
 ```
 
-不带 sequence 的步骤仅为旧 Feature 兼容，默认 sequence=1；新编译产物必须带 sequence。
+所有接口执行步骤都必须显式提供 `sequence`。无 sequence 的旧步骤已删除，不再提供兼容注册。
 
 ## 8. Execution v2
 

@@ -4,11 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from bdd_framework.artifact_cleanup import clean_generated_artifacts
-from bdd_framework.artifact_config import generation_manifest_path
-from bdd_framework.generation_manifest import load_manifest, record_generated
-from bdd_framework.workspace_config import WorkspaceConfigError, configure_workspace, load_workspace_config
-from bdd_framework.yaml_utils import dump_yaml
+from bdd_framework.application.cleanup import clean_generated_artifacts
+from bdd_framework.infrastructure.manifest import load_manifest, record_generated
+from bdd_framework.config.workspace import WorkspaceConfigError, configure_workspace, load_workspace_config
+from bdd_framework.infrastructure.yaml import dump_yaml
 
 
 def test_manifest_records_only_declared_output_paths(workspace_factory):
@@ -22,11 +21,12 @@ def test_manifest_records_only_declared_output_paths(workspace_factory):
     record_generated([target], "test")
 
     manifest = load_manifest()
+    assert manifest["version"] == "2.0"
     assert {item["path"] for item in manifest["artifacts"]} == {str(target.resolve())}
-    assert generation_manifest_path().exists()
+    assert config.generation_manifest_path().exists()
 
     target.unlink()
-    generation_manifest_path().unlink()
+    config.generation_manifest_path().unlink()
 
 
 def test_cleanup_retains_review_assets_and_rewrites_manifest(workspace_factory):
@@ -60,9 +60,9 @@ def test_cleanup_rejects_unsafe_manifest_before_deleting_anything(workspace_fact
     outside = tmp_path / "outside.yaml"
     outside.write_text("keep\n", encoding="utf-8")
     dump_yaml(
-        generation_manifest_path(),
+        load_workspace_config().generation_manifest_path(),
         {
-            "version": "1.0",
+            "version": "2.0",
             "artifacts": [
                 {"path": str(safe), "category": "safe", "cleanup": True},
                 {"path": str(outside), "category": "unsafe", "cleanup": True},
@@ -75,3 +75,32 @@ def test_cleanup_rejects_unsafe_manifest_before_deleting_anything(workspace_fact
 
     assert safe.exists()
     assert outside.exists()
+
+
+def test_manifest_rejects_legacy_version_without_compatibility_fallback(workspace_factory):
+    workspace_factory()
+    config = load_workspace_config()
+    dump_yaml(
+        config.generation_manifest_path(),
+        {"version": "1.0", "artifacts": []},
+    )
+
+    with pytest.raises(WorkspaceConfigError, match="manifest version 必须为 2.0"):
+        load_manifest(config)
+
+
+def test_manifest_rejects_malformed_artifact_records(workspace_factory):
+    workspace_factory()
+    config = load_workspace_config()
+    dump_yaml(
+        config.generation_manifest_path(),
+        {
+            "version": "2.0",
+            "artifacts": [
+                {"path": str(config.generated_root / "cases"), "category": "case", "cleanup": "false"},
+            ],
+        },
+    )
+
+    with pytest.raises(WorkspaceConfigError, match="cleanup 必须是布尔值"):
+        load_manifest(config)

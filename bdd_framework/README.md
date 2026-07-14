@@ -4,19 +4,20 @@
 
 | 能力 | 模块 | 主要成熟框架 |
 | --- | --- | --- |
-| 配置与路径边界 | `config_models.py`、`workspace_config.py`、`artifact_config.py` | Pydantic v2 |
-| 领域契约 | `domain.py`、`case_loader.py` | Pydantic v2 |
-| Gherkin 解析与分类 | `scenario_parser.py`、`assertion_classifier.py` | gherkin-official |
-| OpenAPI 索引与生成 | `openapi_index.py`、`openapi_generator.py` | openapi-spec-validator |
-| Binding | `scenario_binding.py`、`binding_quality.py` | RapidFuzz + 薄领域门禁 |
-| 编译 | `feature_compiler.py` | 薄领域编译层 |
-| HTTP 执行 | `request_runner.py`、`template.py` | requests、urllib3、Jinja2 |
-| OpenAPI 运行时校验 | `openapi_runtime.py` | openapi-core |
+| 配置与路径边界 | `config/models.py`、`config/workspace.py` | Pydantic v2 |
+| 领域契约 | `domain/` | Pydantic v2 |
+| Gherkin 解析、分类与匹配 | `bdd/parser.py`、`bdd/classifier.py`、`bdd/matcher.py` | gherkin-official、RapidFuzz |
+| OpenAPI 索引与生成 | `openapi/index.py`、`openapi/generator.py` | openapi-spec-validator |
+| Binding | `binding/` | 严格 2.0 校验与人工评审门禁 |
+| 编译 | `bdd/compiler.py` | 只编译 confirmed Binding |
+| HTTP 执行 | `runtime/http.py`、`runtime/templates.py` | requests、urllib3、Jinja2 |
+| OpenAPI 运行时校验 | `openapi/runtime.py` | openapi-core |
 | 数据库查询、断言与受控变更 | `database/` | SQLAlchemy、PyMySQL、SQLGlot、Tenacity |
-| Behave 支持 | `behave_support/` | Behave、Allure Behave、importlib.resources |
-| 契约测试 | `contract_runner.py` | Schemathesis |
-| AI 草稿 | `ai_pipeline.py`、`design_artifacts.py` | Template provider、可选 LiteLLM |
-| 脱敏与报告 | `redaction.py`、`quality_report.py` | 薄领域适配层 |
+| Behave 支持 | `behave_support/` | Behave、可选 Allure、importlib.resources |
+| 契约测试 | `application/contract_runner.py` | 可选 Schemathesis |
+| AI 草稿 | `ai/` | Template provider、可选 LiteLLM |
+| 脱敏与报告 | `config/redaction.py`、`reporting/` | 薄领域适配层 |
+| 应用编排 | `application/` | 显式 WorkspaceConfig 注入 |
 | CLI | `cli.py`、`__main__.py` | Click |
 
 ## 三层边界
@@ -25,7 +26,10 @@
 - 物理资产层：外置 OpenAPI、Binding、Case、Dataset、可执行 Feature。
 - 执行层：请求、OpenAPI 校验、Execution、Allure 和质量报告。
 
-`domain.py` 中的 v2 模型是跨层契约事实源。执行和报告使用完整 operation identity：`source_id + operation_id + method + path`。
+`domain/` 中的 v2 模型是跨层契约事实源。执行和报告使用完整 operation identity：`source_id + operation_id + method + path`。
+
+- Workspace 和 Binding 均只接受 2.0，不提供旧版本迁移或隐式推断。
+- OpenAPI 生成器只生成 Case/Dataset；可执行 Feature 只能由人工确认的 Binding 编译生成。
 
 ## 打包约束
 

@@ -9,7 +9,6 @@ description = "External-workspace AI-BDD and OpenAPI test automation framework"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "allure-behave>=2.13.5",
   "behave>=1.3.0",
   "click>=8.1.7",
   "gherkin-official>=29.0.0",
@@ -17,16 +16,17 @@ dependencies = [
   "jsonpath-ng>=1.7.0",
   "openapi-core>=0.19.5,<0.20",
   "openapi-spec-validator>=0.7.1,<0.8",
-  "openpyxl>=3.1.5",
   "pydantic>=2.10,<3",
   "PyYAML>=6.0.2",
   "rapidfuzz>=3.10.1",
   "requests>=2.32.3",
-  "schemathesis>=4.21,<5",
 ]
 
 [project.optional-dependencies]
 ai = ["litellm>=1.74,<2"]
+excel = ["openpyxl>=3.1.5"]
+contract = ["schemathesis>=4.21,<5"]
+reporting = ["allure-behave>=2.13.5"]
 database = [
   "SQLAlchemy>=2.0.51,<2.1",
   "PyMySQL>=1.2,<2",
@@ -35,21 +35,30 @@ database = [
 ]
 test = [
   "pytest>=8.3,<10",
-  "SQLAlchemy>=2.0.51,<2.1",
-  "PyMySQL>=1.2,<2",
-  "sqlglot>=30.12,<31",
-  "tenacity>=9.1,<10",
 ]
 test-database = ["testcontainers[mysql]>=4.14,<5"]
 dev = [
+  "allure-behave>=2.13.5",
   "build>=1.3,<2",
+  "openpyxl>=3.1.5",
   "pip-tools>=7.5,<8",
   "pytest>=8.3,<10",
+  "schemathesis>=4.21,<5",
   "SQLAlchemy>=2.0.51,<2.1",
   "PyMySQL>=1.2,<2",
   "sqlglot>=30.12,<31",
   "tenacity>=9.1,<10",
   "testcontainers[mysql]>=4.14,<5",
+]
+full = [
+  "allure-behave>=2.13.5",
+  "litellm>=1.74,<2",
+  "openpyxl>=3.1.5",
+  "schemathesis>=4.21,<5",
+  "SQLAlchemy>=2.0.51,<2.1",
+  "PyMySQL>=1.2,<2",
+  "sqlglot>=30.12,<31",
+  "tenacity>=9.1,<10",
 ]
 
 [project.scripts]

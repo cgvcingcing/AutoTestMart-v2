@@ -6,14 +6,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from bdd_framework.workspace_config import (
+from bdd_framework.config.workspace import (
     WorkspaceConfigError,
     configure_workspace,
     ensure_within,
     load_workspace_config,
     validate_workspace_inputs,
 )
-from bdd_framework.config_models import WorkspaceConfigModel
+from bdd_framework.config.models import WorkspaceConfigModel
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -38,10 +38,18 @@ def test_missing_explicit_config_is_rejected(monkeypatch):
 
 def test_config_inside_repository_is_rejected(monkeypatch):
     monkeypatch.delenv("AI_BDD_CONFIG", raising=False)
-    repository_config = Path(__file__).resolve().parents[2] / "config" / "examples" / "ai-bdd-workspace.example.yaml"
+    repository_config = Path(__file__).resolve().parents[2] / "config" / "templates" / "ai-bdd-workspace.yaml"
 
     with pytest.raises(WorkspaceConfigError, match="外置配置必须位于仓库外"):
         configure_workspace(repository_config)
+
+
+def test_direct_config_load_inside_repository_is_rejected(monkeypatch):
+    repository_config = REPOSITORY_ROOT / "config" / "templates" / "ai-bdd-workspace.yaml"
+    monkeypatch.setenv("AI_BDD_CONFIG", str(repository_config))
+
+    with pytest.raises(WorkspaceConfigError, match="外置配置必须位于仓库外"):
+        load_workspace_config()
 
 
 def test_obsolete_fallback_behavior_is_rejected(workspace_factory):
@@ -51,6 +59,16 @@ def test_obsolete_fallback_behavior_is_rejected(workspace_factory):
     roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
 
     with pytest.raises(WorkspaceConfigError, match="behavior.allow_project_fallback"):
+        load_workspace_config()
+
+
+def test_workspace_v1_is_rejected_without_compatibility_migration(workspace_factory):
+    roots = workspace_factory()
+    data = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    data["version"] = "1.0"
+    roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(WorkspaceConfigError, match="version"):
         load_workspace_config()
 
 
@@ -93,6 +111,24 @@ def test_workspace_roots_must_stay_outside_repository(workspace_factory):
     roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
 
     with pytest.raises(WorkspaceConfigError, match="正式工作区 input_root 必须位于仓库外"):
+        load_workspace_config()
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://user:password@example.test/api",
+        "https://example.test/api?token=secret",
+        "https://example.test/api#fragment",
+    ],
+)
+def test_base_url_rejects_embedded_credentials_and_dynamic_parameters(workspace_factory, base_url):
+    roots = workspace_factory()
+    data = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    data["environment"]["base_url"] = base_url
+    roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(WorkspaceConfigError, match="environment.base_url"):
         load_workspace_config()
 
 

@@ -7,13 +7,10 @@ AutoTestMart-v2 已完成从“仓库内样例驱动脚本集合”到“可安�
 当前主链路：
 
 ```text
-外置需求/PRD
-  → 待评审设计 scaffold
-  → 人工评审设计态 Gherkin
-  → OpenAPI Case/Dataset
-  → 候选 Binding
-  → 人工 confirmed Binding
-  → 编译 Feature
+外置需求/PRD → 待评审设计 scaffold → 人工评审设计态 Gherkin ─┐
+外置 OpenAPI → operation index ──────────────────────────┴→ 候选 Binding
+                                                        → 人工 confirmed Binding ─┐
+外置 OpenAPI → Case/Dataset ─────────────────────────────────────────────────────┴→ 编译 Feature
   → HTTP + OpenAPI runtime validation
   → operation-level Execution
   → strict quality report
@@ -31,7 +28,8 @@ AutoTestMart-v2 已完成从“仓库内样例驱动脚本集合”到“可安�
 ### 2.2 物理资产层
 
 - OpenAPI、Binding、Case、Dataset、可执行 Feature 全部位于外置 workspace。
-- 所有正式资产使用 v2 Pydantic 契约。
+- Workspace 和 Binding 只接受 2.0；当前运行时不提供旧版本迁移、兼容读取或字段推断。
+- OpenAPI 生成阶段只产出 Case/Dataset；可执行 Feature 只能由人工 confirmed Binding 编译。
 - OpenAPI operation 使用 `source_id + operation_id + method + path` 唯一标识。
 - Case 不复制响应 Schema；Dataset 显式记录所属 Case、operation identity、values 和 unresolved_fields。
 - manifest 只清理可证明安全的外置生成资产。
@@ -54,7 +52,7 @@ AutoTestMart-v2 已完成从“仓库内样例驱动脚本集合”到“可安�
 | Gherkin AST | gherkin-official | Scope 与 Scenario ID 门禁 |
 | HTTP | requests + urllib3 Retry | 外置 transport 映射与证据 |
 | 匹配 | RapidFuzz | 可解释权重和人工门禁 |
-| CLI | Click | 工作流编排 |
+| CLI | Click | 命令入口、参数解析、用户输出和退出码 |
 | 契约探索 | Schemathesis | 外置配置、报告和脱敏 |
 | AI provider | LiteLLM（可选） | 不伪造事实的草稿协议 |
 | 数据库 | SQLAlchemy + SQLGlot + Tenacity | 命名 SQL、读写隔离、安全门禁、事务与脱敏证据 |
@@ -106,7 +104,7 @@ AutoTestMart-v2 已完成从“仓库内样例驱动脚本集合”到“可安�
 ### 5.5 P2：契约演进
 
 - 发布 Binding JSON Schema。
-- 为 v2→后续版本提供显式 migration。
+- 若未来发布后续主版本，迁移必须由独立显式工具完成，不得在当前运行时静默兼容。
 - 增加 OpenAPI 3.1 真实规范兼容矩阵。
 - 对外置资产做变更影响报告。
 

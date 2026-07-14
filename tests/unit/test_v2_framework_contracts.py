@@ -5,13 +5,13 @@ from pathlib import Path
 import pytest
 from openapi_spec_validator.validation.exceptions import DuplicateOperationIDError
 
-from bdd_framework.binding_quality import build_binding_trace_rows
+from bdd_framework.binding.quality import build_binding_trace_rows
 from bdd_framework.domain import ExecutionRecord
-from bdd_framework.feature_compiler import BindingCompilationError, compile_bindings
-from bdd_framework.openapi_generator import generate_from_openapi
-from bdd_framework.openapi_index import build_operation_index
-from bdd_framework.scenario_parser import parse_feature_file
-from bdd_framework.yaml_utils import dump_yaml, load_yaml
+from bdd_framework.bdd.compiler import BindingCompilationError, compile_bindings
+from bdd_framework.openapi.generator import generate_from_openapi
+from bdd_framework.openapi.index import build_operation_index
+from bdd_framework.bdd.parser import parse_feature_file
+from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -259,11 +259,17 @@ def _write_confirmed_binding(roots: dict[str, Path], operations: list[dict]) -> 
     dump_yaml(
         binding_dir / "strict.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
             "source_feature": "strict.feature",
             "bindings": [
                 {
-                    "scenario": {"scenario_id": "SCN-STRICT-001", "name": "strict identity"},
+                    "scenario": {
+                        "scenario_id": "SCN-STRICT-001",
+                        "name": "strict identity",
+                        "source_file": "strict.feature",
+                    },
                     "automation_scope": "api",
                     "binding_status": "confirmed",
                     "operations": operations,

@@ -6,16 +6,18 @@ import sys
 
 import pytest
 
-from bdd_framework.assertion_classifier import E2E_PENDING_SCOPE, UNRESOLVED_SCOPE, classify_scenario
+from bdd_framework.bdd.classifier import E2E_PENDING_SCOPE, UNRESOLVED_SCOPE, classify_scenario
 from bdd_framework.behave_support import install_behave_support
-from bdd_framework.binding_quality import build_binding_trace_rows
-from bdd_framework.feature_compiler import BindingCompilationError, compile_bindings
-from bdd_framework.openapi_index import build_operation_index
-from bdd_framework.openapi_generator import generate_from_openapi
-from bdd_framework.scenario_binding import generate_bindings, load_binding_documents
-from bdd_framework.scenario_parser import parse_feature_file
-from bdd_framework.workspace_config import configure_workspace
-from bdd_framework.yaml_utils import dump_yaml, load_yaml
+from bdd_framework.binding.quality import build_binding_trace_rows
+from bdd_framework.bdd.compiler import BindingCompilationError, compile_bindings
+from bdd_framework.openapi.index import build_operation_index
+from bdd_framework.openapi.generator import generate_from_openapi
+from bdd_framework.binding.generator import generate_bindings
+from bdd_framework.binding.repository import load_binding_documents
+from bdd_framework.bdd.parser import parse_feature_file
+from bdd_framework.config.workspace import configure_workspace
+from bdd_framework.config.models import ClassificationConfig
+from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,7 +39,7 @@ def test_parser_inherits_feature_tags_and_rejects_mixed_ui_api(tmp_path):
     )
 
     scenario = parse_feature_file(feature)[0]
-    classification = classify_scenario(scenario)
+    classification = classify_scenario(scenario, settings=ClassificationConfig())
 
     assert scenario.scenario_id == "SCN-MIXED-001"
     assert scenario.requirement_ids == ["REQ-001"]
@@ -58,7 +60,10 @@ def test_ui_only_scenario_is_kept_for_future_e2e(tmp_path):
         encoding="utf-8",
     )
 
-    classification = classify_scenario(parse_feature_file(feature)[0])
+    classification = classify_scenario(
+        parse_feature_file(feature)[0],
+        settings=ClassificationConfig(),
+    )
 
     assert classification.scope == E2E_PENDING_SCOPE
 
@@ -76,7 +81,10 @@ def test_multiple_explicit_scope_tags_are_rejected(tmp_path):
         encoding="utf-8",
     )
 
-    classification = classify_scenario(parse_feature_file(feature)[0])
+    classification = classify_scenario(
+        parse_feature_file(feature)[0],
+        settings=ClassificationConfig(),
+    )
 
     assert classification.scope == UNRESOLVED_SCOPE
     assert any("必须且只能标记一个" in reason for reason in classification.reasons)
@@ -94,6 +102,17 @@ def test_duplicate_scenario_ids_across_design_inputs_are_rejected(workspace_fact
 
     with pytest.raises(ValueError, match="Scenario ID 必须在全部设计输入中唯一"):
         generate_bindings([first, second], roots["generated"] / "bindings")
+
+
+def test_duplicate_scenario_ids_across_binding_documents_are_rejected(tmp_path):
+    binding_dir = tmp_path / "bindings"
+    binding_dir.mkdir()
+    document = _minimal_confirmed_binding_document()
+    dump_yaml(binding_dir / "first.bindings.yaml", document)
+    dump_yaml(binding_dir / "second.bindings.yaml", document)
+
+    with pytest.raises(ValueError, match="Binding Scenario ID 必须全局唯一"):
+        load_binding_documents(binding_dir)
 
 
 def test_binding_generation_preserves_confirmed_review(workspace_factory):
@@ -114,7 +133,10 @@ def test_binding_generation_preserves_confirmed_review(workspace_factory):
     binding["operations"] = [
         {
             "sequence": 1,
-            "operation_id": "getPing",
+            **{
+                key: binding["operation_candidates"][0][key]
+                for key in ("source_id", "operation_id", "method", "path")
+            },
             "case_id": "api.ping",
             "dataset_id": "api.ping.positive",
             "assertions": [{"type": "status_code", "expected": 200}, {"type": "schema"}],
@@ -139,7 +161,16 @@ def test_binding_fingerprint_change_invalidates_confirmation(workspace_factory):
     document = load_yaml(result.path)
     binding = document["bindings"][0]
     binding["binding_status"] = "confirmed"
-    binding["operations"] = [{"sequence": 1, "operation_id": "getPing", "case_id": "api.ping"}]
+    binding["operations"] = [
+        {
+            "sequence": 1,
+            **{
+                key: binding["operation_candidates"][0][key]
+                for key in ("source_id", "operation_id", "method", "path")
+            },
+            "case_id": "api.ping",
+        }
+    ]
     binding["review"] = {"confirmed_by": "tester", "confirmed_at": "2026-07-10", "notes": "approved"}
     dump_yaml(result.path, document)
     design.write_text(_ping_design_feature().replace("响应状态码为200", "响应状态码为201"), encoding="utf-8")
@@ -158,12 +189,29 @@ def test_confirmed_binding_requires_complete_iso_review(workspace_factory):
     dump_yaml(
         binding_dir / "invalid.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
+            "source_feature": "review.feature",
             "bindings": [
                 {
-                    "scenario": {"scenario_id": "SCN-REVIEW-001"},
+                    "scenario": {
+                        "scenario_id": "SCN-REVIEW-001",
+                        "name": "review validation",
+                        "source_file": "review.feature",
+                    },
+                    "automation_scope": "api",
                     "binding_status": "confirmed",
-                    "operations": [],
+                    "operations": [
+                        {
+                            "sequence": 1,
+                            "source_id": "review-api",
+                            "operation_id": "reviewOperation",
+                            "method": "GET",
+                            "path": "/review",
+                            "case_id": "api.review",
+                        }
+                    ],
                     "review": {"confirmed_by": "tester", "confirmed_at": "not-a-date", "notes": "checked"},
                 }
             ],
@@ -174,34 +222,78 @@ def test_confirmed_binding_requires_complete_iso_review(workspace_factory):
         load_binding_documents(binding_dir)
 
 
+def test_binding_v1_is_rejected_without_compatibility_migration(workspace_factory):
+    roots = workspace_factory()
+    binding_dir = roots["generated"] / "bindings"
+    binding_dir.mkdir(parents=True)
+    document = _minimal_confirmed_binding_document()
+    document["version"] = "1.0"
+    dump_yaml(binding_dir / "legacy.bindings.yaml", document)
+
+    with pytest.raises(ValueError, match="仅支持 Binding 2.0"):
+        load_binding_documents(binding_dir)
+
+
+@pytest.mark.parametrize(
+    ("missing_field", "message"),
+    [
+        ("sequence", "sequence"),
+        ("source_id", "source_id"),
+        ("method", "method"),
+        ("path", "path"),
+    ],
+)
+def test_confirmed_binding_rejects_missing_operation_identity(
+    workspace_factory,
+    missing_field,
+    message,
+):
+    roots = workspace_factory()
+    binding_dir = roots["generated"] / "bindings"
+    binding_dir.mkdir(parents=True)
+    document = _minimal_confirmed_binding_document()
+    document["bindings"][0]["operations"][0].pop(missing_field)
+    dump_yaml(binding_dir / "missing-operation-field.bindings.yaml", document)
+
+    with pytest.raises(ValueError, match=message):
+        load_binding_documents(binding_dir)
+
+
 def test_confirmed_binding_compiles_in_operation_order_and_has_no_undefined_steps(workspace_factory):
     roots = workspace_factory()
-    generate_from_openapi()
+    artifact = generate_from_openapi()[0]
+    operation = load_yaml(artifact.case_path)["cases"][artifact.case_id]["openapi"]
     binding_dir = roots["generated"] / "bindings"
     feature_dir = roots["generated"] / "executable-features"
     binding_dir.mkdir(parents=True)
     dump_yaml(
         binding_dir / "ping.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
             "source_feature": str(roots["bdd_design"] / "ping.feature"),
             "bindings": [
                 {
                     "requirement": {"requirement_ids": ["REQ-PING"]},
-                    "scenario": {"scenario_id": "SCN-PING-001", "name": "查询服务状态"},
+                    "scenario": {
+                        "scenario_id": "SCN-PING-001",
+                        "name": "查询服务状态",
+                        "source_file": "ping.feature",
+                    },
                     "automation_scope": "api",
                     "binding_status": "confirmed",
                     "operation_candidates": [],
                     "operations": [
                         {
                             "sequence": 2,
-                            "operation_id": "getPing",
+                            **operation,
                             "case_id": "api.ping",
                             "assertions": [{"type": "jsonpath_equals", "jsonpath": "$.status", "expected": "ok"}],
                         },
                         {
                             "sequence": 1,
-                            "operation_id": "getPing",
+                            **operation,
                             "case_id": "api.ping",
                             "dataset_id": "api.ping.positive",
                             "assertions": [{"type": "status_code", "expected": 200}, {"type": "schema"}],
@@ -214,7 +306,11 @@ def test_confirmed_binding_compiles_in_operation_order_and_has_no_undefined_step
                 },
                 {
                     "requirement": {"requirement_ids": ["REQ-UI"]},
-                    "scenario": {"scenario_id": "SCN-UI-001", "name": "页面展示"},
+                    "scenario": {
+                        "scenario_id": "SCN-UI-001",
+                        "name": "页面展示",
+                        "source_file": "ping.feature",
+                    },
                     "automation_scope": "e2e_pending",
                     "binding_status": "not_applicable",
                     "operation_candidates": [],
@@ -275,6 +371,7 @@ def test_confirmed_outline_resolves_case_and_dataset_assets_per_example(workspac
         {
             "version": "2.0",
             "schema_version": "2.0",
+            "framework_version": "2.0.0",
             "source_feature": "outline.feature",
             "bindings": [
                 {
@@ -364,11 +461,17 @@ def test_candidate_binding_blocks_strict_compilation(workspace_factory):
     dump_yaml(
         binding_dir / "candidate.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
             "source_feature": "candidate.feature",
             "bindings": [
                 {
-                    "scenario": {"scenario_id": "SCN-CANDIDATE", "name": "candidate"},
+                    "scenario": {
+                        "scenario_id": "SCN-CANDIDATE",
+                        "name": "candidate",
+                        "source_file": "candidate.feature",
+                    },
                     "automation_scope": "api",
                     "binding_status": "candidate",
                     "operations": [],
@@ -395,22 +498,28 @@ def test_candidate_binding_blocks_strict_compilation(workspace_factory):
 def test_confirmed_binding_rejects_missing_runtime_assets(workspace_factory, operation, message):
     roots = workspace_factory()
     artifacts = generate_from_openapi()
-    if operation["operation_id"] == "missingOperation":
-        generated_case = load_yaml(artifacts[0].case_path)["cases"][artifacts[0].case_id]
-        operation = {
-            **generated_case["openapi"],
-            **operation,
-            "sequence": 1,
-        }
+    generated_case = load_yaml(artifacts[0].case_path)["cases"][artifacts[0].case_id]
+    operation = {
+        **generated_case["openapi"],
+        **operation,
+        "sequence": 1,
+    }
     binding_dir = roots["generated"] / "bindings"
     binding_dir.mkdir(parents=True)
     dump_yaml(
         binding_dir / "invalid-assets.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
+            "source_feature": "invalid-assets.feature",
             "bindings": [
                 {
-                    "scenario": {"scenario_id": "SCN-ASSET-001", "name": "invalid asset"},
+                    "scenario": {
+                        "scenario_id": "SCN-ASSET-001",
+                        "name": "invalid asset",
+                        "source_file": "invalid-assets.feature",
+                    },
                     "automation_scope": "api",
                     "binding_status": "confirmed",
                     "operations": [operation],
@@ -435,12 +544,18 @@ def test_binding_quality_keeps_e2e_pending_out_of_api_result(workspace_factory):
     dump_yaml(
         binding_dir / "ui.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
             "source_feature": "ui.feature",
             "bindings": [
                 {
                     "requirement": {"requirement_ids": ["REQ-UI"]},
-                    "scenario": {"scenario_id": "SCN-UI", "name": "页面展示"},
+                    "scenario": {
+                        "scenario_id": "SCN-UI",
+                        "name": "页面展示",
+                        "source_file": "ui.feature",
+                    },
                     "automation_scope": "e2e_pending",
                     "binding_status": "not_applicable",
                     "operations": [],
@@ -462,18 +577,27 @@ def test_execution_trace_matches_scenario_id_not_display_name(workspace_factory)
     dump_yaml(
         binding_dir / "trace.bindings.yaml",
         {
-            "version": "1.0",
+            "version": "2.0",
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
             "source_feature": "trace.feature",
             "bindings": [
                 {
                     "requirement": {"requirement_ids": ["REQ-TRACE"]},
-                    "scenario": {"scenario_id": "SCN-TRACE-001", "name": "相同显示名称"},
+                    "scenario": {
+                        "scenario_id": "SCN-TRACE-001",
+                        "name": "相同显示名称",
+                        "source_file": "trace.feature",
+                    },
                     "automation_scope": "api",
                     "binding_status": "confirmed",
                     "operations": [
                         {
                             "sequence": 1,
+                            "source_id": "trace-api",
                             "operation_id": "getPing",
+                            "method": "GET",
+                            "path": "/ping",
                             "case_id": "api.ping",
                             "assertions": [{"type": "status_code", "expected": 200}],
                         }
@@ -513,3 +637,38 @@ def _ping_design_feature() -> str:
     当 调用 getPing 接口
     那么 响应状态码为200
 """
+
+
+def _minimal_confirmed_binding_document() -> dict:
+    return {
+        "version": "2.0",
+        "schema_version": "2.0",
+        "framework_version": "2.0.0",
+        "source_feature": "strict.feature",
+        "bindings": [
+            {
+                "scenario": {
+                    "scenario_id": "SCN-STRICT-001",
+                    "name": "strict binding",
+                    "source_file": "strict.feature",
+                },
+                "automation_scope": "api",
+                "binding_status": "confirmed",
+                "operations": [
+                    {
+                        "sequence": 1,
+                        "source_id": "strict-api",
+                        "operation_id": "strictOperation",
+                        "method": "GET",
+                        "path": "/strict",
+                        "case_id": "api.strict",
+                    }
+                ],
+                "review": {
+                    "confirmed_by": "reviewer",
+                    "confirmed_at": "2026-07-13",
+                    "notes": "strict contract reviewed",
+                },
+            }
+        ],
+    }

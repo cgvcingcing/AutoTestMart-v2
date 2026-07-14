@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-from bdd_framework.config_models import WorkspaceConfigModel
-from bdd_framework.data_sources import _load_source
+from bdd_framework.config.models import RedactionConfig, WorkspaceConfigModel
+from bdd_framework.runtime.data_sources import _load_source
 from bdd_framework.database.assertions import assert_mutation_result, assert_query_result, poll_until_assertion
 from bdd_framework.database.evidence import build_mutation_evidence, build_query_evidence
 from bdd_framework.database.engine_registry import DatabaseConfigurationError, EngineRegistry
@@ -21,7 +21,7 @@ from bdd_framework.database.executor import (
 from bdd_framework.database.query_catalog import NamedQuery, QueryCatalog, QueryCatalogError, QueryParameter
 from bdd_framework.database.sql_guard import SqlSafetyError, validate_read_only_sql, validate_sql_statement
 from bdd_framework.domain import BoundOperation
-from bdd_framework.feature_compiler import _compile_database_assertion, _compile_database_mutation
+from bdd_framework.bdd.compiler import _compile_database_assertion, _compile_database_mutation
 
 
 class _StaticRegistry:
@@ -348,7 +348,7 @@ def test_database_evidence_has_no_sql_or_url_and_redacts_sensitive_parameters():
         3.2,
     )
 
-    evidence = build_query_evidence(result, evidence_max_rows=1)
+    evidence = build_query_evidence(result, evidence_max_rows=1, config=RedactionConfig())
 
     assert evidence["parameters"]["token"] == "***REDACTED***"
     assert evidence["rows"] == [{"id": 1}]
@@ -360,7 +360,7 @@ def test_database_evidence_has_no_sql_or_url_and_redacts_sensitive_parameters():
         "primary.cleanup", "delete", "primary", "activity",
         {"token": "secret", "id": 1}, 1, 2.1, True,
     )
-    mutation_evidence = build_mutation_evidence(mutation)
+    mutation_evidence = build_mutation_evidence(mutation, config=RedactionConfig())
     assert mutation_evidence["parameters"]["token"] == "***REDACTED***"
     assert mutation_evidence["affected_rows"] == 1
     assert "sql" not in mutation_evidence
@@ -426,6 +426,30 @@ def test_workspace_model_requires_complete_write_safety_boundary():
         "databases": {"primary": {"url_env": "READ_URL", "write_enabled": True}},
     }
     with pytest.raises(ValueError, match="启用数据库写能力"):
+        WorkspaceConfigModel.model_validate(base)
+
+
+def test_workspace_model_rejects_shared_read_and_write_database_credentials():
+    base = {
+        "workspace": {
+            "input_root": "/tmp/input", "generated_root": "/tmp/generated",
+            "runtime_root": "/tmp/runtime", "report_root": "/tmp/report",
+        },
+        "inputs": {"openapi": "openapi"},
+        "environment": {"base_url": "https://example.test"},
+        "databases": {
+            "primary": {
+                "url_env": "DB_URL",
+                "write_enabled": True,
+                "write_url_env": "DB_URL",
+                "allowed_write_tables": ["activity"],
+                "write_guard_env": "DB_GUARD",
+                "write_guard_allowed_values": ["TEST"],
+            }
+        },
+    }
+
+    with pytest.raises(ValueError, match="write_url_env 必须与 url_env 使用不同环境变量"):
         WorkspaceConfigModel.model_validate(base)
 
 

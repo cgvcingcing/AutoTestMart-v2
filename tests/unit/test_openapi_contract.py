@@ -5,11 +5,15 @@ from pathlib import Path
 import pytest
 from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 
-from bdd_framework.openapi_generator import generate_from_openapi
-from bdd_framework.openapi_index import load_openapi_documents, resolve_schema
-from bdd_framework.workspace_config import configure_workspace, load_workspace_config
-from bdd_framework.yaml_utils import load_yaml
-from bdd_framework.contract_runner import build_command, printable_command
+from bdd_framework.openapi.generator import generate_from_openapi
+from bdd_framework.openapi.index import (
+    OpenApiGenerationSchemaError,
+    load_openapi_documents,
+    resolve_schema,
+)
+from bdd_framework.config.workspace import configure_workspace, load_workspace_config
+from bdd_framework.infrastructure.yaml import load_yaml
+from bdd_framework.application.contract_runner import build_command, printable_command
 
 
 def test_invalid_openapi_fails_fast(tmp_path):
@@ -26,7 +30,7 @@ paths: []
         load_openapi_documents(tmp_path)
 
 
-def test_recursive_schema_resolution_stops_at_reference_boundary():
+def test_recursive_schema_resolution_fails_explicitly():
     spec = {
         "components": {
             "schemas": {
@@ -44,12 +48,41 @@ def test_recursive_schema_resolution_stops_at_reference_boundary():
         }
     }
 
-    resolved = resolve_schema({"$ref": "#/components/schemas/Node"}, spec)
+    with pytest.raises(OpenApiGenerationSchemaError, match="循环"):
+        resolve_schema({"$ref": "#/components/schemas/Node"}, spec)
 
-    assert resolved["properties"]["name"] == {"type": "string"}
-    assert resolved["properties"]["children"]["items"] == {
-        "$ref": "#/components/schemas/Node"
+
+def test_generation_schema_resolves_json_pointer_escapes():
+    spec = {
+        "components": {
+            "schemas": {
+                "path/name": {"type": "string"},
+                "tilde~name": {"type": "integer"},
+            }
+        }
     }
+
+    assert resolve_schema({"$ref": "#/components/schemas/path~1name"}, spec) == {"type": "string"}
+    assert resolve_schema({"$ref": "#/components/schemas/tilde~0name"}, spec) == {"type": "integer"}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"$ref": "other.yaml#/components/schemas/User"},
+        {"oneOf": [{"type": "string"}, {"type": "integer"}]},
+        {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        {"discriminator": {"propertyName": "kind"}, "type": "object"},
+    ],
+)
+def test_generation_schema_rejects_unsupported_composition(schema):
+    with pytest.raises(OpenApiGenerationSchemaError):
+        resolve_schema(schema, {})
+
+
+def test_generation_schema_rejects_missing_json_pointer():
+    with pytest.raises(OpenApiGenerationSchemaError, match="不存在"):
+        resolve_schema({"$ref": "#/components/schemas/Missing"}, {"components": {"schemas": {}}})
 
 
 def test_generated_case_contains_metadata_but_no_implicit_assertions(workspace_factory):
@@ -59,7 +92,7 @@ def test_generated_case_contains_metadata_but_no_implicit_assertions(workspace_f
     artifacts = generate_from_openapi()
     case = load_yaml(artifacts[0].case_path)["cases"][artifacts[0].case_id]
 
-    assert artifacts[0].feature_path is None
+    assert not hasattr(artifacts[0], "feature_path")
     assert "assert" not in case
     assert "schema_assert" not in case
     assert set(case["openapi"]) == {"source_id", "operation_id", "method", "path"}
@@ -80,7 +113,7 @@ def test_schemathesis_4_command_uses_url_and_machine_readable_report(tmp_path):
     command = build_command(
         "schemathesis",
         tmp_path / "api.yaml",
-        "http://example.test",
+        "https://api-user:api-password@example.test?token=url-secret&visible=yes",
         "all",
         tmp_path / "result.ndjson",
         headers={"Authorization": "Bearer real-secret", "X-Tenant": "demo"},
@@ -93,7 +126,11 @@ def test_schemathesis_4_command_uses_url_and_machine_readable_report(tmp_path):
     assert "Authorization:Bearer real-secret" in command
     printable = printable_command(command)
     assert "real-secret" not in printable
+    assert "api-user" not in printable
+    assert "api-password" not in printable
+    assert "url-secret" not in printable
     assert "Authorization:***REDACTED***" in printable
+    assert "visible=yes" in printable
 
 
 def test_openapi_refs_media_types_nested_values_and_success_codes(workspace_factory):

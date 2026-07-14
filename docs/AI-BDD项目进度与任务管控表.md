@@ -17,7 +17,7 @@
 | OpenAPI 运行时校验 | 完成 | openapi-core 校验 prepared request/response |
 | 执行证据 | 完成 | operation 级 execution_id、请求前失败留证、递归脱敏 |
 | 报告 | 完成 | 严格追踪键，不按名称或标题模糊合并 |
-| CLI | 完成 | Click 统一 scaffold/generate/binding/compile/run/report/contract/clean/pipeline，且为唯一正式入口 |
+| CLI | 完成 | Click 统一暴露 scaffold/generate/binding/compile/run/report/contract/clean/pipeline，且为唯一正式入口；工作流逻辑位于应用服务 |
 | 数据库闭环 | 完成 | 读写 Engine 分离、命名 SELECT/INSERT/UPDATE/DELETE、白名单、环境保护、事务回滚和脱敏证据 |
 | wheel 运行边界 | 完成 | Behave 支持和 Schemathesis 编排位于正式包内 |
 | 依赖治理 | 完成 | PEP 621、pip-tools lock、venv 外置 |
@@ -39,6 +39,7 @@
 
 - 新能力优先选择社区成熟框架；没有对应成熟框架时只增加薄领域适配层。
 - 任何新持久化字段必须进入 Pydantic 模型、版本契约、测试和文档。
+- Workspace 和 Binding 当前只接受 2.0；不得在运行时重新引入旧版本迁移、兼容读取或字段推断。
 - 任何新正式输入或输出必须先定义外置 root 和清理边界。
 - 不得重新引入 `scripts/` 或根 `features/` 并行编排入口。
 - 进度只以可执行测试、构建和外置工作区证据判定，不以文件数量判定。

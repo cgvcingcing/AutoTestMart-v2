@@ -69,7 +69,8 @@ class _Runtime:
         self.closed = True
 
 
-def _context():
+def _context(workspace_factory):
+    workspace_factory()
     context = SimpleNamespace()
     environment.before_all(context)
     scenario = SimpleNamespace(name="activity lifecycle", effective_tags=["SCN-ACTIVITY-001"])
@@ -78,9 +79,9 @@ def _context():
     return context
 
 
-def test_database_steps_render_runtime_parameters_assert_and_extract(monkeypatch):
-    monkeypatch.setattr(database_steps.allure, "attach", lambda *args, **kwargs: None)
-    context = _context()
+def test_database_steps_render_runtime_parameters_assert_and_extract(monkeypatch, workspace_factory):
+    monkeypatch.setattr(database_steps, "attach_json", lambda *args, **kwargs: None)
+    context = _context(workspace_factory)
     context.ai_bdd["params"]["activityId"] = "ACT-100"
 
     database_steps.step_execute_named_query(
@@ -102,9 +103,9 @@ def test_database_steps_render_runtime_parameters_assert_and_extract(monkeypatch
     assert context.scenario_state["database_queries"]
 
 
-def test_database_mutation_steps_render_parameters_assert_and_record_audit(monkeypatch):
-    monkeypatch.setattr(database_steps.allure, "attach", lambda *args, **kwargs: None)
-    context = _context()
+def test_database_mutation_steps_render_parameters_assert_and_record_audit(monkeypatch, workspace_factory):
+    monkeypatch.setattr(database_steps, "attach_json", lambda *args, **kwargs: None)
+    context = _context(workspace_factory)
     context.ai_bdd["params"]["activityId"] = "ACT-100"
 
     database_steps.step_execute_named_mutation(
@@ -124,8 +125,8 @@ def test_database_mutation_steps_render_parameters_assert_and_record_audit(monke
     assert context.scenario_state["database_mutations"]
 
 
-def test_environment_keeps_database_evidence_separate_from_http_execution_records():
-    context = _context()
+def test_environment_keeps_database_evidence_separate_from_http_execution_records(workspace_factory):
+    context = _context(workspace_factory)
 
     assert context.scenario_state["steps"] == []
     assert context.scenario_state["database_queries"] == []

@@ -13,8 +13,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from bdd_framework.workspace_config import ensure_within
-from bdd_framework.yaml_utils import load_yaml
+from bdd_framework.config.workspace import ensure_within
+from bdd_framework.infrastructure.yaml import load_yaml
 
 
 ParameterType = Literal[

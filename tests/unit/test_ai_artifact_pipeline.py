@@ -6,10 +6,10 @@ import re
 import pytest
 import yaml
 
-from bdd_framework.artifact_cleanup import clean_generated_artifacts
-from bdd_framework.design_artifacts import _validated_raw_path, generate_design_artifacts
-from bdd_framework.generation_manifest import load_manifest, record_generated
-from bdd_framework.workspace_config import WorkspaceConfigError, configure_workspace
+from bdd_framework.application.cleanup import clean_generated_artifacts
+from bdd_framework.application.design_artifacts import _validated_raw_path, generate_design_artifacts
+from bdd_framework.infrastructure.manifest import load_manifest, record_generated
+from bdd_framework.config.workspace import WorkspaceConfigError, configure_workspace, load_workspace_config
 
 
 def _write_workspace_config(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -32,7 +32,7 @@ paths: {}
     config_path.write_text(
         yaml.safe_dump(
             {
-                "version": "1.0",
+                "version": "2.0",
                 "workspace": {
                     "input_root": str(input_root),
                     "generated_root": str(tmp_path / "generated"),
@@ -136,3 +136,49 @@ def test_normalized_prd_input_generates_only_design_scaffold(tmp_path):
 
     assert (tmp_path / "generated" / "bdd-design-scaffold" / "reviewed.feature").exists()
     assert not (tmp_path / "generated" / "clarification" / "reviewed.md").exists()
+
+
+def test_design_generation_reuses_explicit_workspace_for_manifest_recording(tmp_path, monkeypatch):
+    config_path, _, raw_root = _write_workspace_config(tmp_path)
+    (raw_root / "search.md").write_text("用户查询商品。", encoding="utf-8")
+    configure_workspace(config_path)
+    workspace = load_workspace_config()
+
+    def fail_if_workspace_is_reloaded():
+        raise AssertionError("explicit workspace must be reused")
+
+    monkeypatch.setattr(
+        "bdd_framework.infrastructure.manifest.load_workspace_config",
+        fail_if_workspace_is_reloaded,
+    )
+
+    results = generate_design_artifacts(workspace=workspace)
+
+    assert len(results) == 3
+
+
+@pytest.mark.parametrize("name", ["../escaped", "/tmp/escaped", "nested\\escaped", ".."])
+def test_design_artifact_name_cannot_escape_generated_directories(tmp_path, name):
+    config_path, _, raw_root = _write_workspace_config(tmp_path)
+    raw = raw_root / "requirement.md"
+    raw.write_text("用户查询商品。", encoding="utf-8")
+    configure_workspace(config_path)
+
+    with pytest.raises(ValueError, match="安全的单段文件名"):
+        generate_design_artifacts(raw=raw, name=name)
+
+    assert not (tmp_path / "escaped.md").exists()
+
+
+def test_design_generation_rejects_duplicate_batch_output_names(tmp_path):
+    config_path, _, raw_root = _write_workspace_config(tmp_path)
+    (raw_root / "first").mkdir()
+    (raw_root / "second").mkdir()
+    (raw_root / "first" / "requirement.md").write_text("需求一", encoding="utf-8")
+    (raw_root / "second" / "requirement.md").write_text("需求二", encoding="utf-8")
+    configure_workspace(config_path)
+
+    with pytest.raises(ValueError, match="设计产物名称冲突"):
+        generate_design_artifacts()
+
+    assert not (tmp_path / "generated" / "clarification" / "requirement.md").exists()

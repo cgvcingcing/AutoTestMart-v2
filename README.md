@@ -9,7 +9,10 @@ AutoTestMart-v2 是一个“业务资产全部外置、人工确认 Binding、�
   Requirement / Rule / Scenario / Scope / Assertion intent
         ↓
 物理资产层（全部位于仓库外）
-  OpenAPI → Binding → Case → Dataset → Executable Feature
+  OpenAPI ───────────────→ Case / Dataset
+     └→ operation index ─┐
+  Design Gherkin ────────┴→ candidate Binding → confirmed Binding
+  confirmed Binding + Case / Dataset → Executable Feature
         ↓
 执行层
   Behave → requests → openapi-core → Execution → Report / Allure
@@ -71,6 +74,8 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[dev]'
 ```
 
+`dev` 用于本仓库开发与完整回归。发布 wheel 的默认安装只包含 HTTP/BDD 核心能力；按实际用途选择 `ai`、`contract`、`database`、`excel`、`reporting` 或 `full` extra，避免把非必需运行时装入核心环境。
+
 需要执行数据库查询、断言或受控数据准备/清理时，安装数据库扩展；需要运行 MySQL 容器集成测试时，再安装测试扩展：
 
 ```bash
@@ -78,14 +83,14 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[test,database,test-database]'
 ```
 
-生产安装可从构建出的 wheel 安装。依赖事实源是 `pyproject.toml`，`requirements.lock` 由 pip-tools 生成。
+生产安装可从构建出的 wheel 安装。依赖事实源是 `pyproject.toml`；`requirements.lock` 由 pip-tools 针对 `dev` extra 生成，不包含单独按需安装的 `ai` extra。
 
 ## 配置
 
-将示例复制到仓库外，再按环境修改：
+将通用配置模板复制到仓库外，再按环境修改：
 
 ```bash
-cp config/examples/ai-bdd-workspace.example.yaml /absolute/path/to/workspace/ai-bdd.yaml
+cp config/templates/ai-bdd-workspace.yaml /absolute/path/to/workspace/ai-bdd.yaml
 export TEST_TOKEN='replace-me'
 export TEST_TENANT_ID='replace-me'
 ```
@@ -117,7 +122,7 @@ $ATM --config "$CFG" clean --dry-run
 $ATM --config "$CFG" pipeline
 ```
 
-`generate` 生成 Case/Dataset；`scaffold` 生成待评审需求/BDD 草稿。两者职责不同。
+`generate` 只生成 Case/Dataset，不生成 Feature；`scaffold` 生成待评审需求/BDD 草稿。可执行 Feature 只能由 `compile` 根据 confirmed Binding 生成。
 
 ## 核心门禁
 

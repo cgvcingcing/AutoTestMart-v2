@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 import shutil
 
 
-def install_behave_support(feature_dir: Path) -> tuple[Path, Path]:
+@dataclass(frozen=True)
+class BehaveSupportPaths:
+    environment: Path
+    api_steps: Path
+    database_steps: Path
+
+
+def install_behave_support(feature_dir: Path) -> BehaveSupportPaths:
     """Copy packaged hooks and generic steps to an executable Feature directory."""
     target = feature_dir.expanduser().resolve()
     steps_dir = target / "steps"
@@ -20,7 +28,7 @@ def install_behave_support(feature_dir: Path) -> tuple[Path, Path]:
     _copy_resource("environment.py", environment_path)
     _copy_resource("api_steps.py", steps_path)
     _copy_resource("database_steps.py", database_steps_path)
-    return environment_path, steps_path
+    return BehaveSupportPaths(environment_path, steps_path, database_steps_path)
 
 
 def _copy_resource(name: str, destination: Path) -> None:

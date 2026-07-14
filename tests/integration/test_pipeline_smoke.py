@@ -94,7 +94,7 @@ paths:
         config_path.write_text(
             yaml.safe_dump(
                 {
-                    "version": "1.0",
+                    "version": "2.0",
                     "workspace": {
                         "input_root": str(input_root),
                         "generated_root": str(generated_root),
@@ -200,7 +200,7 @@ paths:
         assert rows[0]["binding_status"] == "confirmed"
         assert rows[0]["execution_status"] == "passed"
         assert (quality_dir / "unified_quality_report.md").exists()
-        assert (runtime_root / "allure-results").exists()
+        assert not (runtime_root / "allure-results").exists()
     finally:
         server.shutdown()
         server.server_close()

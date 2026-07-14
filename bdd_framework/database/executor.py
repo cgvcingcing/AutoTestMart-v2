@@ -111,10 +111,10 @@ class QueryExecutor:
             with engine.connect() as connection:
                 cursor = connection.execute(text(query.sql), parameters)
                 raw_rows = cursor.mappings().fetchmany(max_rows + 1)
-        except SQLAlchemyError as exc:
+        except SQLAlchemyError:
             raise DatabaseQueryError(
                 f"数据库命名查询执行失败：query_id={query.query_id}, database={query.database}"
-            ) from exc
+            ) from None
         duration_ms = round((perf_counter() - started) * 1000, 3)
         if len(raw_rows) > max_rows:
             raise QueryRowLimitExceeded(
@@ -156,10 +156,10 @@ class QueryExecutor:
                     )
         except (MutationRowLimitExceeded, DatabaseQueryError):
             raise
-        except SQLAlchemyError as exc:
+        except SQLAlchemyError:
             raise DatabaseQueryError(
                 f"数据库命名变更执行失败：mutation_id={query.query_id}, database={query.database}"
-            ) from exc
+            ) from None
         duration_ms = round((perf_counter() - started) * 1000, 3)
         return MutationResult(
             mutation_id=query.query_id,
