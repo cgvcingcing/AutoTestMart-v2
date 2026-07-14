@@ -1,0 +1,6 @@
+interface:
+  display_name: "Testcase BDD SDD"
+  short_description: "从需求证据设计可评审、可追溯的BDD测试用例"
+  default_prompt: "使用 $testcase-bdd-sdd，将已提供的需求证据转化为可评审、可追溯的设计态 BDD 测试场景。"
+policy:
+  allow_implicit_invocation: true

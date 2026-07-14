@@ -4,7 +4,7 @@
 
 - Python 3.11 或更高版本。
 - Python 虚拟环境位于项目仓库外。
-- 正式配置和四个 workspace root 位于项目仓库外。
+- 正式配置和 `workspace.root` 位于项目仓库外；旧四 root 配置仍兼容。
 - OpenAPI、需求、设计 Feature、数据和凭据不进入仓库。
 
 ```bash
@@ -28,18 +28,24 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 ```text
 /external/autotestmart/
   ai-bdd.yaml
-  inputs/
+  input/
     openapi/
     requirements/raw/
     requirements/normalized/
     bdd-design/
     data/
-  generated/
-  runtime/
-  reports/
 ```
 
-`input_root`、`generated_root`、`runtime_root`、`report_root` 必须互相隔离，不能相同或嵌套。
+推荐配置为：
+
+```yaml
+workspace:
+  root: /external/autotestmart
+```
+
+框架自动派生 `input`、`generated`、`runtime` 和 `reports`，后三个目录不存在时自动创建。兼容模式仍可完整配置 `input_root/generated_root/runtime_root/report_root`，但不能与 `workspace.root` 混用；四个兼容 root 仍必须互相隔离。
+
+测试人员只需在 `input/requirements` 和 `input/openapi` 放入需求材料、接口文档；Codex 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
 
 复制完整 v2 配置模板：
 
@@ -69,20 +75,20 @@ $ATM --config "$CFG" validate
 $ATM --config "$CFG" prepare
 ```
 
-`validate` 校验 v2 配置、路径边界、OpenAPI 文档和 operation 索引。`prepare` 只创建外置 generated/runtime/report roots。
+`validate` 校验 v2 配置、路径边界、OpenAPI 文档和 operation 索引。正式配置加载时会自动创建外置 generated/runtime/report roots，`prepare` 可用于显式初始化。
 
 ### 3.2 生成上游设计脚手架
 
 ```bash
 $ATM --config "$CFG" scaffold
-$ATM --config "$CFG" scaffold /external/autotestmart/inputs/requirements/raw/requirement.md --name requirement
+$ATM --config "$CFG" scaffold /external/autotestmart/input/requirements/raw/requirement.md --name requirement
 ```
 
 - raw requirement 会生成 clarification、normalized PRD 和 BDD scaffold。
 - normalized PRD 输入只生成 BDD scaffold。
 - Template provider 只复述输入并生成待填结构，标记 `scaffold: true`、`@template-scaffold` 和 `@unresolved`。
 - 图片、原型图等材料必须先在仓库外经 OCR/AI 转成文本；框架不读取仓库内图片。
-- scaffold 位于 generated root，必须经人工评审后复制或发布到 `inputs.bdd_design`，不能直接执行。
+- scaffold 位于 generated root，必须经人工评审后复制或发布到 `inputs.bdd_design` 指向的目录，不能直接执行。
 
 ### 3.3 生成 OpenAPI 执行资产
 
@@ -190,16 +196,46 @@ validate → prepare → scaffold（可选）→ 人工评审设计态 Gherkin
 → binding validate → compile → run → report → contract（可选）
 ```
 
+### 4.1 Codex AI 多轮闭环
+
+在 Codex 对话中提出“读取该 workspace 的需求和接口文档并完成接口自动化测试”等目标后，项目 `AGENTS.md` 会路由到 `autotestmart-ai-orchestrator` Skill。确定性命令顺序为：
+
+```bash
+$ATM --config "$CFG" ai init
+$ATM --config "$CFG" ai status --json-output
+# Codex 分析并提问；测试人员明确确认后：
+$ATM --config "$CFG" ai approve G1 --reviewer '<测试人员>' --note '<需求确认结论>'
+# Codex 按 testcase-bdd-sdd Skill 设计用例；测试人员明确确认后：
+$ATM --config "$CFG" ai approve G2 --reviewer '<测试人员>' --note '<设计确认结论>'
+$ATM --config "$CFG" ai prepare
+# 人工确认 candidate Binding；Codex 只能推荐，不能代替 confirmed
+# Codex 基于明确证据修正 referenced Case/Dataset；测试人员确认后：
+$ATM --config "$CFG" ai approve G4 --reviewer '<测试人员>' --note '<数据证据与差异>'
+$ATM --config "$CFG" ai pipeline
+```
+
+如果启用了数据库写能力，G6 还需要单独人工确认。失败后先执行：
+
+```bash
+$ATM --config "$CFG" ai failure-note \
+  --cause '<证据支持的根因>' \
+  --action '<不修改业务预期的受控修正>' \
+  --evidence '/absolute/path/to/evidence'
+```
+
+随后根据变更重新通过自动失效的门禁，再运行 `ai pipeline`。失败迭代默认最多 2 次；G9 未通过时不得宣称测试闭环完成。
+
 ## 5. 常见阻断
 
 | 现象 | 原因与处理 |
 | --- | --- |
 | 未指定配置 | 使用 `--config` 或 `AI_BDD_CONFIG` |
 | 配置或 root 在仓库内 | 移到仓库外 |
-| workspace roots 重叠 | 拆分四个独立目录 |
+| `workspace.root` 与四 root 混用 | 二选一；推荐只保留 `workspace.root` |
+| workspace roots 重叠 | 旧兼容配置中拆分四个独立目录 |
 | OpenAPI 重复 operationId | 在同一 source 内修正规范；跨 source 使用完整 identity |
 | 无 Scenario ID 或 Scope | 修订设计态 Gherkin |
-| confirmed 失效 | 设计、候选或 examples 已变化，重新评审 |
+| confirmed 失效 | OpenAPI、设计、候选或 examples 已变化；先重新执行 `ai prepare`，再重新评审 Binding 和测试数据 |
 | Case/Dataset identity 不一致 | 重新生成资产并修正 Binding |
 | `unresolved_fields` 非空 | 从外部数据或人工评审提供明确值 |
 | 请求未发出 | 检查 StrictUndefined、TLS、代理和外部数据 |

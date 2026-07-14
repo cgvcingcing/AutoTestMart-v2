@@ -1,6 +1,6 @@
 ---
 name: testcase-bdd-sdd
-description: 分析产品或软件需求，依据需求证据选择测试设计方法，并产出具备稳定追溯关系和明确可观测范围的设计态 BDD/Gherkin。
+description: 分析产品或软件需求、PRD、验收标准或原型说明，依据需求证据选择测试设计方法，并产出具备稳定追溯关系和明确可观测范围的设计态 BDD/Gherkin。用户要求生成、补充或评审测试用例和需求覆盖时使用。
 ---
 
 # 测试用例 BDD SDD Skill

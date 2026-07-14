@@ -30,6 +30,49 @@ def test_explicit_external_config_resolves_isolated_roots(workspace_factory):
     assert configure_workspace() == roots["config"]
 
 
+def test_workspace_root_derives_managed_sibling_roots_and_creates_outputs(tmp_path, monkeypatch):
+    workspace = tmp_path / "single-root-workspace"
+    input_root = workspace / "input"
+    (input_root / "openapi").mkdir(parents=True)
+    (input_root / "bdd-design").mkdir(parents=True)
+    (input_root / "openapi" / "ping.yaml").write_text("openapi: 3.0.3\n", encoding="utf-8")
+    config_path = workspace / "ai-bdd.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "version": "2.0",
+                "workspace": {"root": str(workspace)},
+                "inputs": {"openapi": ["openapi"], "bdd_design": ["bdd-design"]},
+                "environment": {"base_url": "https://example.test"},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AI_BDD_CONFIG", str(config_path))
+
+    config = load_workspace_config()
+
+    assert config.workspace_root == workspace
+    assert config.input_root == workspace / "input"
+    assert config.generated_root == workspace / "generated"
+    assert config.runtime_root == workspace / "runtime"
+    assert config.report_root == workspace / "reports"
+    assert config.generated_root.is_dir()
+    assert config.runtime_root.is_dir()
+    assert config.report_root.is_dir()
+
+
+def test_workspace_root_cannot_mix_with_legacy_roots(workspace_factory):
+    roots = workspace_factory()
+    data = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    data["workspace"]["root"] = str(roots["workspace"])
+    roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(WorkspaceConfigError, match="不得与四 root 兼容字段混用"):
+        load_workspace_config()
+
+
 def test_missing_explicit_config_is_rejected(monkeypatch):
     monkeypatch.delenv("AI_BDD_CONFIG", raising=False)
     with pytest.raises(WorkspaceConfigError, match="未指定外置配置"):

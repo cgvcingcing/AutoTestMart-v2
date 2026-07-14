@@ -1,0 +1,541 @@
+"""Deterministic orchestration state, approval gates, and guarded pipeline entrypoint."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+from typing import Iterable
+
+from bdd_framework.application.pipeline import PipelineResult, run_pipeline
+from bdd_framework.binding.generator import generate_bindings
+from bdd_framework.binding.repository import load_binding_documents
+from bdd_framework.config.workspace import WorkspaceConfig, WorkspaceConfigError
+from bdd_framework.domain import BindingStatus, ScenarioScope
+from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
+from bdd_framework.openapi.generator import generate_from_openapi
+from bdd_framework.orchestration.models import (
+    GateId,
+    GateRecord,
+    GateStatus,
+    HistoryEvent,
+    OrchestrationState,
+)
+from bdd_framework.runtime.cases import load_cases, load_datasets
+
+
+GATE_TITLES: dict[str, str] = {
+    "G0": "输入安全与材料存在性",
+    "G1": "需求完整性人工确认",
+    "G2": "测试设计人工确认",
+    "G3": "Binding 人工确认与结构校验",
+    "G4": "测试数据证据人工确认",
+    "G5": "编译与 dry-run",
+    "G6": "数据库写入与副作用授权",
+    "G7": "业务预期锁定",
+    "G8": "有限次数失败迭代",
+    "G9": "报告完整性",
+}
+HUMAN_GATES = {"G1", "G2", "G4", "G6"}
+
+
+def state_path(workspace: WorkspaceConfig) -> Path:
+    return workspace.orchestration_dir() / "state.yaml"
+
+
+def initialize_orchestration(
+    workspace: WorkspaceConfig,
+    *,
+    reset: bool = False,
+) -> OrchestrationState:
+    """Create or refresh a persistent orchestration session."""
+    path = state_path(workspace)
+    if path.exists() and not reset:
+        state = _load_state(path)
+    else:
+        state = OrchestrationState(
+            gates={gate_id: GateRecord(gate_id=gate_id, title=title) for gate_id, title in GATE_TITLES.items()},
+            max_failure_iterations=workspace.orchestration()["max_failure_iterations"],
+        )
+        state.history.append(HistoryEvent(event="session_initialized", detail="AI 编排会话已初始化"))
+    _refresh_state(state, workspace)
+    _save_state(state, workspace)
+    return state
+
+
+def load_orchestration_state(workspace: WorkspaceConfig) -> OrchestrationState:
+    """Load and refresh the current orchestration session."""
+    return initialize_orchestration(workspace)
+
+
+def approve_gate(
+    workspace: WorkspaceConfig,
+    gate_id: GateId,
+    *,
+    reviewer: str,
+    note: str,
+) -> OrchestrationState:
+    state = load_orchestration_state(workspace)
+    if gate_id not in HUMAN_GATES:
+        raise WorkspaceConfigError(f"{gate_id} 是自动门禁，不接受人工 approve")
+    _require_human_gate_prerequisite(state, gate_id)
+    if gate_id == "G4":
+        ready, detail, evidence = _data_readiness(workspace)
+        if not ready:
+            raise WorkspaceConfigError(f"G4 测试数据尚不可确认：{detail}")
+        evidence_hash = state.input_hashes.get("data", "")
+    elif gate_id == "G6":
+        if state.gates["G6"].status == GateStatus.NOT_APPLICABLE:
+            return state
+        evidence = []
+        evidence_hash = _hash_json(workspace.databases())
+    else:
+        key = "requirements" if gate_id == "G1" else "design"
+        evidence_hash = state.input_hashes.get(key, "")
+        evidence = _evidence_paths(workspace, key)
+        if not evidence_hash:
+            raise WorkspaceConfigError(f"{gate_id} 没有可确认的外置证据")
+
+    gate = state.gates[gate_id]
+    gate.status = GateStatus.APPROVED
+    gate.summary = note
+    gate.evidence_hash = evidence_hash
+    gate.evidence = evidence
+    gate.reviewer = reviewer
+    gate.reviewed_at = datetime.now(timezone.utc)
+    state.history.append(
+        HistoryEvent(event=f"{gate_id.lower()}_approved", detail=f"{reviewer}: {note}", evidence=evidence)
+    )
+    if gate_id == "G2":
+        _pass_expectation_lock(state)
+    elif gate_id == "G4":
+        expectation_gate = state.gates["G7"]
+        expectation_gate.status = GateStatus.PASSED
+        expectation_gate.summary = "设计态预期、Binding 断言与期望状态已锁定；预期变更将使 G4/G7 失效"
+        expectation_gate.evidence_hash = _expectation_hash(workspace)
+        expectation_gate.evidence = sorted(set(state.gates["G2"].evidence + evidence))
+    _save_state(state, workspace)
+    return state
+
+
+def prepare_execution_assets(workspace: WorkspaceConfig) -> OrchestrationState:
+    """Generate OpenAPI assets and candidate bindings after requirement/design approval."""
+    state = load_orchestration_state(workspace)
+    _require_status(state, "G0", {GateStatus.PASSED})
+    _require_status(state, "G1", {GateStatus.APPROVED})
+    _require_status(state, "G2", {GateStatus.APPROVED})
+    generated = generate_from_openapi(workspace=workspace)
+    bindings = generate_bindings(
+        workspace.design_feature_inputs(),
+        workspace.binding_dir(),
+        workspace=workspace,
+    )
+    state.prepared_input_hashes = {
+        "openapi": _hash_paths(workspace.openapi_inputs()),
+        "design": _hash_paths(workspace.design_feature_inputs()),
+    }
+    state.history.append(
+        HistoryEvent(
+            event="execution_assets_prepared",
+            detail=f"生成 {len(generated)} 组 Case/Dataset 和 {len(bindings)} 个 Binding 文档",
+        )
+    )
+    _refresh_state(state, workspace)
+    _save_state(state, workspace)
+    return state
+
+
+def record_failure_analysis(
+    workspace: WorkspaceConfig,
+    *,
+    cause: str,
+    action: str,
+    evidence: list[str] | None = None,
+) -> OrchestrationState:
+    state = load_orchestration_state(workspace)
+    if not state.retry_analysis_required:
+        raise WorkspaceConfigError("当前没有待分析的失败执行")
+    if state.failure_iterations >= state.max_failure_iterations:
+        raise WorkspaceConfigError(
+            f"失败修正已达到上限 {state.max_failure_iterations}，不允许继续提交修正并重试"
+        )
+    detail = f"根因：{cause}\n受控修改：{action}"
+    state.failure_iterations += 1
+    state.history.append(
+        HistoryEvent(event="failure_analyzed", detail=detail, evidence=evidence or [])
+    )
+    state.retry_analysis_required = False
+    _set_gate(
+        state,
+        "G8",
+        GateStatus.PASSED,
+        f"失败修正 {state.failure_iterations}/{state.max_failure_iterations}，允许执行本轮受控重试",
+    )
+    _save_state(state, workspace)
+    return state
+
+
+def run_gated_pipeline(
+    workspace: WorkspaceConfig,
+    *,
+    tags: str | None = None,
+    allure: bool = False,
+    emit=None,
+) -> tuple[OrchestrationState, PipelineResult]:
+    """Run the deterministic pipeline only after every pre-execution gate passes."""
+    state = load_orchestration_state(workspace)
+    if state.retry_analysis_required:
+        raise WorkspaceConfigError("上次失败尚未记录根因和受控修改，不允许再次执行")
+    for gate_id, statuses in (
+        ("G0", {GateStatus.PASSED}),
+        ("G1", {GateStatus.APPROVED}),
+        ("G2", {GateStatus.APPROVED}),
+        ("G3", {GateStatus.PASSED}),
+        ("G4", {GateStatus.APPROVED}),
+        ("G6", {GateStatus.APPROVED, GateStatus.NOT_APPLICABLE}),
+        ("G7", {GateStatus.PASSED}),
+        ("G8", {GateStatus.PASSED}),
+    ):
+        _require_status(state, gate_id, statuses)
+
+    try:
+        result = run_pipeline(
+            clean=False,
+            tags=tags,
+            allure=allure,
+            emit=emit,
+            workspace=workspace,
+            generate_assets=False,
+        )
+    except Exception as exc:
+        state.gates["G5"].status = GateStatus.BLOCKED
+        state.gates["G5"].summary = f"编译或 dry-run 异常：{exc}"
+        _record_failure(state, f"pipeline exception: {exc}")
+        _save_state(state, workspace)
+        raise
+
+    state.last_exit_code = result.behave_exit_code
+    if result.behave_exit_code:
+        state.gates["G5"].status = GateStatus.PASSED if result.report_paths else GateStatus.BLOCKED
+        state.gates["G5"].summary = "dry-run 已通过，执行阶段失败" if result.report_paths else "dry-run 或执行前门禁失败"
+        state.gates["G9"].status = GateStatus.BLOCKED
+        state.gates["G9"].summary = "执行未成功，等待失败分析和受控迭代"
+        _record_failure(state, f"behave exit code: {result.behave_exit_code}")
+    else:
+        state.gates["G5"].status = GateStatus.PASSED
+        state.gates["G5"].summary = "编译、dry-run 与正式执行均已通过"
+        complete = bool(result.report_paths) and all(path.exists() for path in result.report_paths)
+        state.gates["G9"].status = GateStatus.PASSED if complete else GateStatus.BLOCKED
+        state.gates["G9"].summary = "质量报告已完整生成" if complete else "未生成完整质量报告"
+        state.gates["G9"].evidence = [str(path) for path in result.report_paths]
+        state.retry_analysis_required = False
+    _save_state(state, workspace)
+    return state, result
+
+
+def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> None:
+    current_hashes = {
+        "requirements": _hash_paths([*workspace.raw_requirement_inputs(), *workspace.normalized_prd_inputs()]),
+        "openapi": _hash_paths(workspace.openapi_inputs()),
+        "design": _hash_paths(workspace.design_feature_inputs()),
+        "bindings": _hash_paths([workspace.binding_dir()]),
+        "data": _hash_paths([workspace.case_dir(), workspace.dataset_dir()]),
+    }
+    state.input_hashes = current_hashes
+    state.max_failure_iterations = workspace.orchestration()["max_failure_iterations"]
+    _invalidate_changed_approval(state, "G1", current_hashes["requirements"], ("G2", "G3", "G4", "G5", "G7", "G9"))
+    _invalidate_changed_approval(state, "G2", current_hashes["design"], ("G3", "G4", "G5", "G7", "G9"))
+    if state.gates["G4"].status == GateStatus.APPROVED:
+        current_expectation_hash = _expectation_hash(workspace)
+        if state.gates["G7"].evidence_hash != current_expectation_hash:
+            _reset_gate(state.gates["G4"], "业务预期发生变化，测试数据证据必须重新评审")
+            _reset_gate(state.gates["G7"], "禁止静默修改业务预期；必须通过 G4 重新确认")
+            state.history.append(
+                HistoryEvent(event="expectation_lock_invalidated", detail="设计、断言或期望状态指纹发生变化")
+            )
+    _invalidate_changed_approval(state, "G4", current_hashes["data"], ("G5", "G9"))
+    _invalidate_changed_approval(
+        state,
+        "G6",
+        _hash_json(workspace.databases()),
+        ("G5", "G9"),
+    )
+
+    input_errors = []
+    if not current_hashes["requirements"]:
+        input_errors.append("未发现需求材料")
+    if not current_hashes["openapi"]:
+        input_errors.append("未发现 OpenAPI 文档")
+    if input_errors:
+        _set_gate(state, "G0", GateStatus.BLOCKED, "；".join(input_errors))
+    else:
+        _set_gate(state, "G0", GateStatus.PASSED, "需求材料和 OpenAPI 输入均存在")
+
+    prepared_inputs_current = all(
+        state.prepared_input_hashes.get(key) == current_hashes[key]
+        and bool(current_hashes[key])
+        for key in ("openapi", "design")
+    )
+    if not prepared_inputs_current:
+        summary = "当前 OpenAPI/设计尚未执行 ai prepare，或输入已变化，必须重新生成并评审 Binding"
+        previously_prepared = bool(state.prepared_input_hashes)
+        if previously_prepared and state.gates["G3"].summary != summary:
+            for gate_id in ("G3", "G4", "G5", "G7", "G9"):
+                _reset_gate(state.gates[gate_id], summary if gate_id == "G3" else "上游 G3 资产版本失效")
+            state.history.append(
+                HistoryEvent(
+                    event="prepared_assets_invalidated",
+                    detail="OpenAPI 或设计输入发生变化，必须重新执行 ai prepare",
+                )
+            )
+        binding_status, binding_summary, binding_evidence = GateStatus.PENDING, summary, []
+    else:
+        binding_status, binding_summary, binding_evidence = _binding_readiness(workspace)
+    _set_gate(state, "G3", binding_status, binding_summary, binding_evidence)
+
+    writes_enabled = [name for name, value in workspace.databases().items() if value.get("write_enabled")]
+    if not writes_enabled:
+        _set_gate(state, "G6", GateStatus.NOT_APPLICABLE, "未启用数据库写能力")
+    elif state.gates["G6"].status != GateStatus.APPROVED:
+        _set_gate(state, "G6", GateStatus.PENDING, f"等待人工授权写数据源：{', '.join(writes_enabled)}")
+
+    if not (
+        state.retry_analysis_required
+        and state.failure_iterations >= state.max_failure_iterations
+    ):
+        _set_gate(
+            state,
+            "G8",
+            GateStatus.PASSED,
+            f"失败修正 {state.failure_iterations}/{state.max_failure_iterations}",
+        )
+    else:
+        _set_gate(
+            state,
+            "G8",
+            GateStatus.BLOCKED,
+            f"失败迭代已超过上限 {state.max_failure_iterations}",
+        )
+    state.updated_at = datetime.now(timezone.utc)
+
+
+def _binding_readiness(workspace: WorkspaceConfig) -> tuple[GateStatus, str, list[str]]:
+    try:
+        documents = load_binding_documents(workspace.binding_dir())
+    except Exception as exc:
+        return GateStatus.BLOCKED, f"Binding 校验失败：{exc}", []
+    if not documents:
+        return GateStatus.PENDING, "尚未生成 Binding", []
+    relevant = [
+        binding
+        for _, document in documents
+        for binding in document.bindings
+        if binding.automation_scope in {ScenarioScope.API, ScenarioScope.API_INDIRECT}
+    ]
+    if not relevant:
+        return GateStatus.BLOCKED, "没有可进入接口自动化的 API 场景", [str(path) for path, _ in documents]
+    unresolved = [binding.scenario.scenario_id for binding in relevant if binding.binding_status != BindingStatus.CONFIRMED]
+    if unresolved:
+        return GateStatus.PENDING, f"等待人工 confirmed：{', '.join(unresolved)}", [str(path) for path, _ in documents]
+    return GateStatus.PASSED, f"{len(relevant)} 个 API 场景 Binding 已人工确认", [str(path) for path, _ in documents]
+
+
+def _data_readiness(workspace: WorkspaceConfig) -> tuple[bool, str, list[str]]:
+    try:
+        cases = load_cases(workspace)
+        datasets = load_datasets(workspace)
+        documents = load_binding_documents(workspace.binding_dir())
+    except Exception as exc:
+        return False, str(exc), []
+    issues: list[str] = []
+    evidence: set[str] = set()
+    for _, document in documents:
+        for binding in document.bindings:
+            if binding.binding_status != BindingStatus.CONFIRMED:
+                continue
+            for operation in binding.operations:
+                case = cases.get(operation.case_id)
+                if case is None:
+                    issues.append(f"缺少 Case：{operation.case_id}")
+                elif case.get("unresolved_fields"):
+                    issues.append(f"Case {operation.case_id} 未解决：{case['unresolved_fields']}")
+                if operation.dataset_id:
+                    dataset = datasets.get(operation.dataset_id)
+                    if dataset is None:
+                        issues.append(f"缺少 Dataset：{operation.dataset_id}")
+                    elif dataset.get("unresolved_fields"):
+                        issues.append(f"Dataset {operation.dataset_id} 未解决：{dataset['unresolved_fields']}")
+    for directory in (workspace.case_dir(), workspace.dataset_dir()):
+        if directory.exists():
+            evidence.update(str(path) for path in directory.rglob("*.yaml"))
+    return not issues, "；".join(issues) if issues else "已引用测试数据均有明确证据且无 unresolved_fields", sorted(evidence)
+
+
+def _record_failure(state: OrchestrationState, detail: str) -> None:
+    state.retry_analysis_required = True
+    state.history.append(HistoryEvent(event="execution_failed", detail=detail))
+    if state.failure_iterations >= state.max_failure_iterations:
+        _set_gate(state, "G8", GateStatus.BLOCKED, f"失败修正已达到上限 {state.max_failure_iterations}")
+    else:
+        _set_gate(
+            state,
+            "G8",
+            GateStatus.PASSED,
+            f"执行失败，尚可进行 {state.max_failure_iterations - state.failure_iterations} 轮受控修正",
+        )
+
+
+def _pass_expectation_lock(state: OrchestrationState) -> None:
+    gate = state.gates["G7"]
+    gate.status = GateStatus.PASSED
+    gate.summary = "业务预期已随 G2 测试设计确认锁定；设计变更将自动失效"
+    gate.evidence_hash = state.input_hashes.get("design", "")
+    gate.evidence = list(state.gates["G2"].evidence)
+
+
+def _invalidate_changed_approval(
+    state: OrchestrationState,
+    gate_id: str,
+    current_hash: str,
+    downstream: tuple[str, ...],
+) -> None:
+    gate = state.gates[gate_id]
+    if gate.status != GateStatus.APPROVED or gate.evidence_hash == current_hash:
+        return
+    _reset_gate(gate, "证据已变更，必须重新人工确认")
+    for downstream_id in downstream:
+        target = state.gates[downstream_id]
+        if downstream_id == "G6" and target.status == GateStatus.NOT_APPLICABLE:
+            continue
+        _reset_gate(target, f"上游 {gate_id} 证据变更后失效")
+    state.history.append(HistoryEvent(event="approval_invalidated", detail=f"{gate_id} 证据指纹发生变化"))
+
+
+def _require_human_gate_prerequisite(state: OrchestrationState, gate_id: str) -> None:
+    prerequisites = {
+        "G1": ("G0", {GateStatus.PASSED}),
+        "G2": ("G1", {GateStatus.APPROVED}),
+        "G4": ("G3", {GateStatus.PASSED}),
+        "G6": ("G4", {GateStatus.APPROVED}),
+    }
+    prerequisite = prerequisites.get(gate_id)
+    if prerequisite:
+        _require_status(state, prerequisite[0], prerequisite[1])
+
+
+def _require_status(state: OrchestrationState, gate_id: str, allowed: set[GateStatus]) -> None:
+    gate = state.gates[gate_id]
+    if gate.status not in allowed:
+        values = ", ".join(item.value for item in allowed)
+        raise WorkspaceConfigError(
+            f"{gate_id} {gate.title} 当前为 {gate.status.value}，要求：{values}；{gate.summary}"
+        )
+
+
+def _set_gate(
+    state: OrchestrationState,
+    gate_id: str,
+    status: GateStatus,
+    summary: str,
+    evidence: list[str] | None = None,
+) -> None:
+    gate = state.gates[gate_id]
+    if gate.status == GateStatus.APPROVED and status in {GateStatus.PENDING, GateStatus.PASSED}:
+        return
+    gate.status = status
+    gate.summary = summary
+    if evidence is not None:
+        gate.evidence = evidence
+
+
+def _reset_gate(gate: GateRecord, summary: str) -> None:
+    gate.status = GateStatus.PENDING
+    gate.summary = summary
+    gate.evidence_hash = ""
+    gate.evidence = []
+    gate.reviewer = ""
+    gate.reviewed_at = None
+
+
+def _evidence_paths(workspace: WorkspaceConfig, key: str) -> list[str]:
+    paths = (
+        [*workspace.raw_requirement_inputs(), *workspace.normalized_prd_inputs()]
+        if key == "requirements"
+        else workspace.design_feature_inputs()
+    )
+    return [str(path) for path in _files(paths)]
+
+
+def _hash_paths(paths: Iterable[Path]) -> str:
+    files = _files(paths)
+    if not files:
+        return ""
+    digest = sha256()
+    for path in files:
+        digest.update(str(path.resolve()).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _files(paths: Iterable[Path]) -> list[Path]:
+    files: list[Path] = []
+    for path in paths:
+        if path.is_file():
+            files.append(path)
+        elif path.is_dir():
+            files.extend(item for item in path.rglob("*") if item.is_file() and not item.name.startswith("."))
+    return sorted(set(files))
+
+
+def _hash_json(value: object) -> str:
+    return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _expectation_hash(workspace: WorkspaceConfig) -> str:
+    """Hash business expectations while excluding ordinary request-data corrections."""
+    payload: dict[str, object] = {
+        "design_hash": _hash_paths(workspace.design_feature_inputs()),
+        "binding_expectations": [],
+        "dataset_expectations": {},
+    }
+    try:
+        binding_expectations = []
+        for _, document in load_binding_documents(workspace.binding_dir()):
+            for binding in document.bindings:
+                binding_expectations.append(
+                    {
+                        "scenario_id": binding.scenario.scenario_id,
+                        "operations": [
+                            {
+                                "sequence": operation.sequence,
+                                "case_id": operation.case_id,
+                                "dataset_id": operation.dataset_id,
+                                "assertions": [item.model_dump(mode="json") for item in operation.assertions],
+                                "database_assertions": [
+                                    item.model_dump(mode="json") for item in operation.database_assertions
+                                ],
+                            }
+                            for operation in binding.operations
+                        ],
+                    }
+                )
+        payload["binding_expectations"] = binding_expectations
+        payload["dataset_expectations"] = {
+            dataset_id: dataset.get("expected_status_code")
+            for dataset_id, dataset in sorted(load_datasets(workspace).items())
+        }
+    except Exception:
+        return ""
+    return _hash_json(payload)
+
+
+def _load_state(path: Path) -> OrchestrationState:
+    return OrchestrationState.model_validate(load_yaml(path))
+
+
+def _save_state(state: OrchestrationState, workspace: WorkspaceConfig) -> None:
+    state.updated_at = datetime.now(timezone.utc)
+    dump_yaml(state_path(workspace), state.model_dump(mode="json"))

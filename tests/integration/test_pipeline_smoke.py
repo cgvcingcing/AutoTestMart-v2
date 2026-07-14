@@ -146,11 +146,15 @@ paths:
         binding_path = binding_dir / "ping.bindings.yaml"
         binding_document = yaml.safe_load(binding_path.read_text(encoding="utf-8"))
         binding = binding_document["bindings"][0]
+        candidate = binding["operation_candidates"][0]
         binding["binding_status"] = "confirmed"
         binding["operations"] = [
             {
                 "sequence": 1,
-                "operation_id": "getPing",
+                **{
+                    key: candidate[key]
+                    for key in ("source_id", "operation_id", "method", "path")
+                },
                 "case_id": "api.ping",
                 "dataset_id": "api.ping.positive",
                 "assertions": [

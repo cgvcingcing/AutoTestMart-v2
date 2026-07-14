@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import wraps
+import json
 from pathlib import Path
 
 import click
@@ -14,6 +15,14 @@ from bdd_framework.application.execution_service import run_behave
 from bdd_framework.bdd.compiler import compile_bindings
 from bdd_framework.openapi.generator import generate_from_openapi
 from bdd_framework.openapi.index import build_operation_index
+from bdd_framework.orchestration import (
+    approve_gate,
+    initialize_orchestration,
+    load_orchestration_state,
+    prepare_execution_assets,
+    record_failure_analysis,
+    run_gated_pipeline,
+)
 from bdd_framework.application.pipeline import run_pipeline
 from bdd_framework.application.report_service import generate_quality_reports
 from bdd_framework.binding.generator import generate_bindings
@@ -67,9 +76,97 @@ def validate_command(workspace: WorkspaceConfig) -> None:
 @main.command("prepare")
 @_with_workspace
 def prepare_command(workspace: WorkspaceConfig) -> None:
-    for root in (workspace.generated_root, workspace.runtime_root, workspace.report_root):
-        root.mkdir(parents=True, exist_ok=True)
+    workspace.ensure_managed_roots()
     click.echo("external workspace prepared")
+
+
+@main.group("ai")
+def ai_group() -> None:
+    """Coordinate the Codex-led, human-gated AI automation workflow."""
+
+
+@ai_group.command("init")
+@click.option("--reset", is_flag=True, help="Start a new orchestration session.")
+@_with_workspace
+def ai_init_command(reset: bool, workspace: WorkspaceConfig) -> None:
+    state = initialize_orchestration(workspace, reset=reset)
+    click.echo(f"AI orchestration session: {state.session_id}")
+    _emit_gate_status(state)
+
+
+@ai_group.command("status")
+@click.option("--json-output", is_flag=True, help="Emit machine-readable JSON.")
+@_with_workspace
+def ai_status_command(json_output: bool, workspace: WorkspaceConfig) -> None:
+    state = load_orchestration_state(workspace)
+    if json_output:
+        click.echo(json.dumps(state.model_dump(mode="json"), ensure_ascii=False, indent=2))
+    else:
+        click.echo(f"AI orchestration session: {state.session_id}")
+        _emit_gate_status(state)
+
+
+@ai_group.command("approve")
+@click.argument("gate_id", type=click.Choice(["G1", "G2", "G4", "G6"], case_sensitive=False))
+@click.option("--reviewer", required=True, help="Human reviewer identity.")
+@click.option("--note", required=True, help="Review conclusion and evidence summary.")
+@_with_workspace
+def ai_approve_command(gate_id: str, reviewer: str, note: str, workspace: WorkspaceConfig) -> None:
+    state = approve_gate(
+        workspace,
+        gate_id.upper(),  # type: ignore[arg-type]
+        reviewer=reviewer,
+        note=note,
+    )
+    gate = state.gates[gate_id.upper()]
+    click.echo(f"{gate.gate_id}: {gate.status.value}; {gate.summary}")
+
+
+@ai_group.command("prepare")
+@_with_workspace
+def ai_prepare_command(workspace: WorkspaceConfig) -> None:
+    state = prepare_execution_assets(workspace)
+    click.echo("reviewable Case/Dataset and candidate Binding assets prepared")
+    _emit_gate_status(state)
+
+
+@ai_group.command("failure-note")
+@click.option("--cause", required=True, help="Evidence-backed failure root cause.")
+@click.option("--action", required=True, help="Controlled correction; business expectations are forbidden.")
+@click.option("--evidence", multiple=True, type=click.Path(path_type=Path))
+@_with_workspace
+def ai_failure_note_command(
+    cause: str,
+    action: str,
+    evidence: tuple[Path, ...],
+    workspace: WorkspaceConfig,
+) -> None:
+    state = record_failure_analysis(
+        workspace,
+        cause=cause,
+        action=action,
+        evidence=[str(path.expanduser().resolve()) for path in evidence],
+    )
+    click.echo(f"failure analysis recorded; iterations: {state.failure_iterations}/{state.max_failure_iterations}")
+
+
+@ai_group.command("pipeline")
+@click.option("--tags")
+@click.option("--allure/--no-allure", default=False, show_default=True)
+@_with_workspace
+def ai_pipeline_command(tags: str | None, allure: bool, workspace: WorkspaceConfig) -> None:
+    state, result = run_gated_pipeline(
+        workspace,
+        tags=tags,
+        allure=allure,
+        emit=click.echo,
+    )
+    click.echo(
+        f"features: {len(result.feature_paths)}; reports: {len(result.report_paths)}; "
+        f"G9: {state.gates['G9'].status.value}"
+    )
+    if result.behave_exit_code:
+        raise SystemExit(result.behave_exit_code)
 
 
 @main.command("scaffold")
@@ -219,6 +316,12 @@ def pipeline_command(
 def config_schema_command(output: Path) -> None:
     """Export the current public workspace configuration JSON Schema."""
     click.echo(str(export_config_schema(output.expanduser().resolve())))
+
+
+def _emit_gate_status(state) -> None:
+    for gate_id in sorted(state.gates):
+        gate = state.gates[gate_id]
+        click.echo(f"{gate_id} {gate.status.value}: {gate.summary or gate.title}")
 
 
 if __name__ == "__main__":

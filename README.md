@@ -35,7 +35,8 @@ scenario_id
 
 - 仓库只保存框架代码、配置模型与 Schema、通用规则、文档和框架测试。
 - 原始需求、图片、规范化 PRD、设计 Feature、OpenAPI、Binding、Case、Dataset、可执行 Feature、凭据、运行数据、Allure 和质量报告全部外置。
-- 四个 workspace root 必须位于仓库外，互不相同且不能相互嵌套。
+- 推荐只配置一个仓库外 `workspace.root`，框架派生 `input/generated/runtime/reports`；仍兼容旧四 root 配置，但两种写法不能混用。
+- `generated/runtime/reports` 在加载正式配置时自动创建；测试人员只需提供 `input` 中的需求材料和 OpenAPI，Codex 在 G2 人工确认后将设计态 Gherkin 写入 `input/bdd-design`。
 - 项目内不得创建 `venv`/`.venv`；Python 环境也必须外置。
 - `tests/` 是框架回归测试，不包含固定业务 fixture；测试通过 `tmp_path` 动态创建临时外置工作区。
 - 仓库不保留根 `features/` 或 `scripts/`；正式 Behave hooks/steps 随 `bdd_framework` wheel 打包，`autotestmart` Click CLI 是唯一正式入口。
@@ -65,6 +66,8 @@ Skill 到框架的交接边界为：
 ```text
 需求证据 → Skill 生成并评审设计态 Gherkin → candidate Binding → 人工确认 Binding → 编译与执行
 ```
+
+根目录 `autotestmart-ai-orchestrator/SKILL.md` 是 Codex 的全链路编排入口。项目 `AGENTS.md` 会在需求澄清、测试用例、接口匹配、自动化执行、失败分析或报告请求中路由到该 Skill；本机还可将两份 Skill 链接到 `~/.codex/skills/` 以供 Codex 自动发现。
 
 ## 安装
 
@@ -97,6 +100,16 @@ export TEST_TENANT_ID='replace-me'
 
 配置版本为 `2.0`；完整约束见 `config/schema/ai-bdd-workspace.schema.json`。
 
+推荐配置只需声明：
+
+```yaml
+version: "2.0"
+workspace:
+  root: /absolute/path/to/autotestmart-workspace
+```
+
+框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`。旧四 root 配置继续兼容。
+
 ## 权威 CLI
 
 以下示例省略重复前缀：
@@ -121,6 +134,21 @@ $ATM --config "$CFG" contract
 $ATM --config "$CFG" clean --dry-run
 $ATM --config "$CFG" pipeline
 ```
+
+Codex 交互式闭环使用受门禁保护的 `ai` 命令组：
+
+```bash
+$ATM --config "$CFG" ai init
+$ATM --config "$CFG" ai status --json-output
+$ATM --config "$CFG" ai approve G1 --reviewer tester --note '需求澄清完成'
+$ATM --config "$CFG" ai approve G2 --reviewer tester --note '测试设计已评审'
+$ATM --config "$CFG" ai prepare
+# 人工确认 Binding，基于证据修正测试数据
+$ATM --config "$CFG" ai approve G4 --reviewer tester --note '测试数据证据已核对'
+$ATM --config "$CFG" ai pipeline
+```
+
+失败重试前必须使用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
 
 `generate` 只生成 Case/Dataset，不生成 Feature；`scaffold` 生成待评审需求/BDD 草稿。可执行 Feature 只能由 `compile` 根据 confirmed Binding 生成。
 

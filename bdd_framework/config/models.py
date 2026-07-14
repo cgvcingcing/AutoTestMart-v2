@@ -16,10 +16,30 @@ class ConfigModel(BaseModel):
 
 
 class WorkspaceRoots(ConfigModel):
-    input_root: str = Field(min_length=1)
-    generated_root: str = Field(min_length=1)
-    runtime_root: str = Field(min_length=1)
-    report_root: str = Field(min_length=1)
+    root: str | None = Field(default=None, min_length=1)
+    input_root: str | None = Field(default=None, min_length=1)
+    generated_root: str | None = Field(default=None, min_length=1)
+    runtime_root: str | None = Field(default=None, min_length=1)
+    report_root: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_workspace_mode(self) -> "WorkspaceRoots":
+        legacy = {
+            "input_root": self.input_root,
+            "generated_root": self.generated_root,
+            "runtime_root": self.runtime_root,
+            "report_root": self.report_root,
+        }
+        configured_legacy = [name for name, value in legacy.items() if value is not None]
+        if self.root is not None and configured_legacy:
+            raise ValueError("workspace.root 不得与四 root 兼容字段混用")
+        if self.root is None and len(configured_legacy) != len(legacy):
+            missing = [name for name, value in legacy.items() if value is None]
+            raise ValueError(
+                "workspace 必须配置 root，或完整配置 input_root/generated_root/"
+                f"runtime_root/report_root；缺少：{', '.join(missing)}"
+            )
+        return self
 
 
 class InputConfig(ConfigModel):
@@ -41,6 +61,7 @@ class OutputConfig(ConfigModel):
     quality_reports: str = Field(default="quality-coverage", min_length=1)
     allure_results: str = Field(default="allure-results", min_length=1)
     allure_report: str = Field(default="allure-report", min_length=1)
+    orchestration: str = Field(default="orchestration", min_length=1)
 
 
 class EnvironmentConfig(ConfigModel):
@@ -190,6 +211,10 @@ class GenerationPolicy(ConfigModel):
     require_explicit_examples: bool = True
 
 
+class OrchestrationConfig(ConfigModel):
+    max_failure_iterations: int = Field(default=2, ge=0, le=10)
+
+
 DataSourceType = Literal[
     "yaml",
     "yaml_dir",
@@ -307,6 +332,7 @@ class WorkspaceConfigModel(ConfigModel):
     matching: MatchingConfig = Field(default_factory=MatchingConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
     ai: AiProviderConfig = Field(default_factory=AiProviderConfig)
+    orchestration: OrchestrationConfig = Field(default_factory=OrchestrationConfig)
     generation: GenerationPolicy = Field(default_factory=GenerationPolicy)
     databases: dict[str, DatabaseConfig] = Field(default_factory=dict)
     data_sources: list[DataSourceConfig] = Field(default_factory=list)

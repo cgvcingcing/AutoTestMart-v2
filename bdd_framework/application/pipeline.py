@@ -38,6 +38,7 @@ def run_pipeline(
     allure: bool = False,
     emit: Callable[[str], None] | None = None,
     workspace: WorkspaceConfig | None = None,
+    generate_assets: bool = True,
 ) -> PipelineResult:
     """Run preflight, generation, binding, compilation, execution, and reporting."""
     config = workspace or load_workspace_config()
@@ -55,14 +56,15 @@ def run_pipeline(
     if should_clean:
         clean_generated_artifacts(emit=emit, workspace=config)
 
-    generated = generate_from_openapi(workspace=config)
+    generated = generate_from_openapi(workspace=config) if generate_assets else []
     bindings = generate_bindings(
         config.design_feature_inputs(),
         config.binding_dir(),
         workspace=config,
     )
     if emit:
-        emit(f"generated cases/datasets: {len(generated)}")
+        action = "generated" if generate_assets else "reused reviewed"
+        emit(f"{action} cases/datasets: {len(generated) if generate_assets else 'existing'}")
         emit(f"generated bindings: {len(bindings)}")
     fail_on_unresolved = bool(config.behavior("fail_on_unresolved_binding", True))
     compilation = compile_bindings(

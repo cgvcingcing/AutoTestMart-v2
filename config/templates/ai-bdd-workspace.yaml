@@ -1,11 +1,9 @@
 version: "2.0"
 
-# 四个根目录都必须位于本仓库之外，并且不能相同或相互嵌套。
+# root 必须位于本仓库之外。框架自动派生 input/generated/runtime/reports；
+# generated/runtime/reports 不存在时会自动创建。
 workspace:
-  input_root: /absolute/path/to/autotestmart-workspace/inputs
-  generated_root: /absolute/path/to/autotestmart-workspace/generated
-  runtime_root: /absolute/path/to/autotestmart-workspace/runtime
-  report_root: /absolute/path/to/autotestmart-workspace/reports
+  root: /absolute/path/to/autotestmart-workspace
 
 inputs:
   openapi:
@@ -14,6 +12,7 @@ inputs:
     - requirements/raw
   normalized_prd:
     - requirements/normalized
+  # Codex 在 G2 人工确认后写入设计态 Gherkin；测试人员无需预先填充。
   bdd_design:
     - bdd-design
   # 命名 SELECT/变更目录及其 .sql 文件；仅在数据库步骤或数据源运行时使用。
@@ -31,6 +30,7 @@ outputs:
   quality_reports: quality-coverage
   allure_results: allure-results
   allure_report: allure-report
+  orchestration: orchestration
 
 environment:
   base_url: https://test.example.com
@@ -112,6 +112,10 @@ ai:
   # model: openai/gpt-4.1-mini
   # api_key_env: OPENAI_API_KEY
   # api_base: https://api.example.com/v1
+
+# Codex 多轮编排的受控失败修正次数；首次执行不计入修正次数。
+orchestration:
+  max_failure_iterations: 2
 
 generation:
   positive_status: null

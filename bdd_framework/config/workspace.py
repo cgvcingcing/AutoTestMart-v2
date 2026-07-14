@@ -30,10 +30,18 @@ class WorkspaceConfig:
         self.config_path = config_path
         self.model = model
         base = config_path.parent
-        self.input_root = _resolve_root(model.workspace.input_root, base)
-        self.generated_root = _resolve_root(model.workspace.generated_root, base)
-        self.runtime_root = _resolve_root(model.workspace.runtime_root, base)
-        self.report_root = _resolve_root(model.workspace.report_root, base)
+        if model.workspace.root is not None:
+            self.workspace_root = _resolve_root(model.workspace.root, base)
+            self.input_root = self.workspace_root / "input"
+            self.generated_root = self.workspace_root / "generated"
+            self.runtime_root = self.workspace_root / "runtime"
+            self.report_root = self.workspace_root / "reports"
+        else:
+            self.workspace_root = None
+            self.input_root = _resolve_root(_required_root(model.workspace.input_root), base)
+            self.generated_root = _resolve_root(_required_root(model.workspace.generated_root), base)
+            self.runtime_root = _resolve_root(_required_root(model.workspace.runtime_root), base)
+            self.report_root = _resolve_root(_required_root(model.workspace.report_root), base)
 
     def input_paths(self, key: str) -> list[Path]:
         values = getattr(self.model.inputs, key, None)
@@ -100,6 +108,17 @@ class WorkspaceConfig:
             self._resolve(self.model.outputs.allure_report, self.report_root),
             (self.report_root,),
         )
+
+    def orchestration_dir(self) -> Path:
+        return self.generated_path("orchestration", "orchestration")
+
+    def orchestration(self) -> dict[str, Any]:
+        return self.model.orchestration.model_dump(mode="python")
+
+    def ensure_managed_roots(self) -> None:
+        """Create framework-managed roots without creating or populating business inputs."""
+        for root in (self.generated_root, self.runtime_root, self.report_root):
+            root.mkdir(parents=True, exist_ok=True)
 
     def behavior(self, key: str, default: Any = None) -> Any:
         return getattr(self.model.behavior, key, default)
@@ -204,6 +223,7 @@ def load_workspace_config(config_path: str | Path | None = None) -> WorkspaceCon
     config = WorkspaceConfig(path, model)
     _validate_root_isolation(config)
     _validate_external_roots(config)
+    config.ensure_managed_roots()
     return config
 
 
@@ -261,6 +281,12 @@ def _active_config_path() -> Path:
 def _resolve_root(value: str, base: Path) -> Path:
     path = Path(value).expanduser()
     return path.resolve() if path.is_absolute() else (base / path).resolve()
+
+
+def _required_root(value: str | None) -> str:
+    if value is None:  # guarded by WorkspaceRoots; keeps the resolver contract explicit
+        raise WorkspaceConfigError("workspace 四 root 配置不完整")
+    return value
 
 
 def _validate_root_isolation(config: WorkspaceConfig) -> None:
