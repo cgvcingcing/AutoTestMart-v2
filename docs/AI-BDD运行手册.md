@@ -154,12 +154,14 @@ $ATM --config "$CFG" run --no-allure
 ```
 
 - CLI 从 wheel 内的 `bdd_framework.behave_support` 安装通用 hooks/steps，不依赖仓库根 `features/`。
-- requests.Session 应用连接池、timeout、Retry、TLS、client certificate、proxy 和 trust_env 策略。
+- requests.Session 应用连接池、timeout、Retry、TLS、client certificate、proxy 和 trust_env 策略，并在同一正式 run 的 Scenario 间复用；Scenario 参数仍逐场景隔离。
 - StrictUndefined 在发送请求前阻断缺失模板变量。
 - openapi-core 以外置 OpenAPI 为事实源，对 prepared request 和真实 response 做 operation 级校验；如显式启用兼容规则，则只校验受控转换后的内存副本。
 - Spring/Java 兼容默认关闭，不根据 `info.description` 猜测。启用时 Java placeholder 与 nullable 属性分别显式配置，nullable 只接受 `Schema.property` 精确白名单；不会改写原始 OpenAPI。
 - 每个 operation 生成独立 `execution_id`；请求构造失败也保留带 `error_stage` 的 Execution 记录。
 - 每次正式执行生成独立 `run_id`，Execution summary、Allure results 和质量报告均按 run 隔离；持久化使用同目录临时文件和原子替换。
+- Case/Dataset 和静态 YAML/JSON/CSV/Excel 数据源在同一 run 内只校验加载一次；含 `sql_query` 的动态数据源按 Operation 重新读取。OpenAPI index 与每个 source 的运行时 validator 在同一 run 内复用。
+- `runtime/runs/<run_id>/performance_summary.yaml` 记录 Pipeline 阶段耗时；Execution 的 `timings_ms` 记录 Operation 内部耗时，字段均为非敏感统计元数据。
 - `security.redaction.include_response_body=false` 时不写入响应体；开启时，响应头和响应体都会脱敏，脱敏后超出 `max_response_body_bytes` 的响应只保留大小与摘要，二进制只保留元数据。
 - 默认不启用 Allure；安装 `autotestmart[reporting]` 后使用 `--allure` 显式生成外置 Allure results，`--no-allure` 用于明确关闭。
 
@@ -230,6 +232,7 @@ $ATM --config "$CFG" ai pipeline
 ```
 
 `ai status` 只读取现有 `state.yaml`。它不会刷新输入哈希或改写状态；尚未初始化时返回受控 CLI 错误。人工修改外置输入、Binding 或数据后使用 `ai refresh`；`ai init`、`ai approve`、`ai prepare`、`ai failure-note` 和 `ai pipeline` 也会显式刷新并原子写入状态。
+`ai status --json-output` 中的 `last_refresh_duration_ms` 是最近一次门禁刷新耗时；正式 run 的阶段和 Operation 耗时分别见 `performance_summary.yaml` 与 Execution `timings_ms`。
 
 如果存在非只读/未知 HTTP operation、数据库写能力或 database mutation，G6 还需要单独人工确认。带 `--tags` 的部分执行不会通过完整闭环 G9。失败后先执行：
 

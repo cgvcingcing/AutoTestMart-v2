@@ -76,6 +76,29 @@ def test_scenario_runtime_params_are_isolated(workspace_factory):
     assert context.scenario_state["scenario_id"] == "SCN-NEW-001"
 
 
+def test_api_runner_is_reused_until_run_finishes(workspace_factory):
+    workspace_factory()
+    context = SimpleNamespace()
+    environment.before_all(context)
+    closed = []
+    context.ai_bdd["api_runner"] = SimpleNamespace(close=lambda: closed.append(True))
+    scenario = SimpleNamespace(
+        name="read-only scenario",
+        effective_tags=["SCN-READ-001"],
+        status="passed",
+        steps=[],
+    )
+
+    environment.before_scenario(context, scenario)
+    environment.after_scenario(context, scenario)
+
+    assert closed == []
+
+    environment.after_all(context)
+
+    assert closed == [True]
+
+
 def test_request_preparation_failure_is_recorded_before_reraising(monkeypatch):
     class FailingRunner:
         def __init__(self, runtime_params, workspace):

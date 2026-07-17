@@ -217,6 +217,20 @@ paths:
         assert completed.returncode == 0, completed.stdout + completed.stderr
         compiled = generated_root / "executable-features" / "ping.feature"
         assert compiled.exists()
+        performance_summaries = list((runtime_root / "runs").glob("*/performance_summary.yaml"))
+        assert len(performance_summaries) == 1
+        performance = yaml.safe_load(performance_summaries[0].read_text(encoding="utf-8"))
+        assert performance["run_id"]
+        assert set(performance["timings_ms"]) >= {
+            "preflight",
+            "asset_generation",
+            "compilation",
+            "dry_run",
+            "execution",
+            "reporting",
+            "total",
+        }
+        assert all(value >= 0 for value in performance["timings_ms"].values())
         assert (
             '使用数据集 "api.ping.positive"、操作序号 1 执行接口用例 "api.ping"'
             in compiled.read_text(encoding="utf-8")
@@ -235,7 +249,17 @@ paths:
         assert rows[0]["scenario_instance_id"] == "SCN-PING-001"
         assert rows[0]["scenario_final_status"] == "passed"
         assert (run_report_dir / "unified_quality_report.md").exists()
-        assert (runtime_root / "runs" / run_id / "behave_execution_summary.yaml").exists()
+        execution_summary_path = runtime_root / "runs" / run_id / "behave_execution_summary.yaml"
+        execution_summary = yaml.safe_load(execution_summary_path.read_text(encoding="utf-8"))
+        assert set(execution_summary["executions"][0]["timings_ms"]) >= {
+            "case_load",
+            "dataset_load",
+            "request_prepare",
+            "http_request",
+            "response_parse",
+            "openapi_validation",
+            "total",
+        }
         execution_pointer = yaml.safe_load((runtime_root / "latest-execution.yaml").read_text(encoding="utf-8"))
         assert execution_pointer["run_id"] == run_id
         assert not (runtime_root / "allure-results").exists()

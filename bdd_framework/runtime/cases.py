@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -27,6 +28,53 @@ class DatasetNotFoundError(KeyError):
 
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+@dataclass(frozen=True)
+class RuntimeAssetSnapshot:
+    """Run-scoped immutable references to validated execution assets."""
+
+    cases: dict[str, dict[str, Any]]
+    datasets: dict[str, dict[str, Any]]
+    external_data: dict[str, Any]
+    workspace: WorkspaceConfig | None = None
+    dynamic_external_data: bool = False
+
+    @classmethod
+    def load(cls, workspace: WorkspaceConfig) -> "RuntimeAssetSnapshot":
+        dynamic_external_data = any(
+            source.get("type") == "sql_query"
+            for source in workspace.environment().get("data_sources", []) or []
+        )
+        return cls(
+            cases=load_cases(workspace),
+            datasets=load_datasets(workspace),
+            external_data=(
+                {} if dynamic_external_data else load_external_data(workspace)
+            ),
+            workspace=workspace,
+            dynamic_external_data=dynamic_external_data,
+        )
+
+    def case(self, case_id: str) -> dict[str, Any]:
+        if case_id not in self.cases:
+            raise CaseNotFoundError(f"未找到接口用例：{case_id}")
+        return self.cases[case_id]
+
+    def dataset_for_case(self, dataset_id: str | None, case: dict[str, Any]) -> dict[str, Any]:
+        if not dataset_id:
+            return {}
+        if dataset_id not in self.datasets:
+            raise DatasetNotFoundError(f"未找到数据集：{dataset_id}")
+        dataset = self.datasets[dataset_id]
+        _assert_dataset_ownership(dataset, case, dataset_id)
+        external_data = self.external_data
+        if self.dynamic_external_data:
+            if self.workspace is None:
+                raise RuntimeError("动态 SQL 数据源缺少 workspace")
+            external_data = load_external_data(self.workspace)
+        external = resolve_external_dataset(dataset_id, case, external_data)
+        return external if external is not None else dict(dataset.get("values", {}))
 
 
 def _validated_collection_with_sources(

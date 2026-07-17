@@ -16,27 +16,48 @@ class OpenApiRuntimeValidationError(AssertionError):
     pass
 
 
+class OpenApiRuntimeValidator:
+    """Run-scoped OpenAPI index and validator cache."""
+
+    def __init__(self, workspace: WorkspaceConfig | None = None):
+        self.workspace = workspace or load_workspace_config()
+        self.operations = build_operation_index(workspace=self.workspace)
+        self._apis: dict[Path, OpenAPI] = {}
+
+    def validate(self, identity: OpenApiOperationIdentity, response) -> None:
+        operation = require_operation(self.operations, identity)
+        source = Path(operation.openapi_file)
+        api = self._apis.get(source)
+        if api is None:
+            api = OpenAPI.from_dict(
+                _runtime_compatible_spec(
+                    operation.spec,
+                    self.workspace.openapi_compatibility(),
+                ),
+                base_uri=source.as_uri(),
+            )
+            self._apis[source] = api
+        request = RequestsOpenAPIRequest(response.request)
+        wrapped_response = RequestsOpenAPIResponse(response)
+        try:
+            api.validate_apicall_request(request)
+            api.validate_apicall_response(request, wrapped_response)
+        except Exception as exc:
+            raise OpenApiRuntimeValidationError(
+                f"OpenAPI operation 校验失败 [{identity.key}]：{exc}"
+            ) from exc
+
+
 def validate_execution(
     identity: OpenApiOperationIdentity,
     response,
     *,
     workspace: WorkspaceConfig | None = None,
+    validator: OpenApiRuntimeValidator | None = None,
 ) -> None:
     """Validate prepared request and received response against the exact operation source."""
-    operation = require_operation(build_operation_index(workspace=workspace), identity)
-    source = Path(operation.openapi_file)
-    config = workspace or load_workspace_config()
-    api = OpenAPI.from_dict(
-        _runtime_compatible_spec(operation.spec, config.openapi_compatibility()),
-        base_uri=source.as_uri(),
-    )
-    request = RequestsOpenAPIRequest(response.request)
-    wrapped_response = RequestsOpenAPIResponse(response)
-    try:
-        api.validate_apicall_request(request)
-        api.validate_apicall_response(request, wrapped_response)
-    except Exception as exc:
-        raise OpenApiRuntimeValidationError(f"OpenAPI operation 校验失败 [{identity.key}]：{exc}") from exc
+    runtime_validator = validator or OpenApiRuntimeValidator(workspace)
+    runtime_validator.validate(identity, response)
 
 
 def _runtime_compatible_spec(

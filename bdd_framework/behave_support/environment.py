@@ -24,6 +24,7 @@ def before_all(context):
         "last_case_id": None, "last_dataset_id": None,
         "last_database_result": None, "last_database_mutation": None, "database_runtime": None,
         "api_runner": None,
+        "openapi_validator": None,
         "trace": [], "executions": [], "execution_errors": [], "database_evidence": [],
         "database_mutation_evidence": [],
     }
@@ -31,9 +32,6 @@ def before_all(context):
 
 def before_scenario(context, scenario):
     runtime_params = _scenario_runtime_params()
-    previous_runner = context.ai_bdd.get("api_runner")
-    _close_resource(previous_runner)
-    context.ai_bdd["api_runner"] = None
     context.ai_bdd.update({
         "params": runtime_params, "last_response": None, "last_execution": None,
         "last_case_id": None, "last_dataset_id": None,
@@ -50,43 +48,40 @@ def before_scenario(context, scenario):
 
 
 def after_scenario(context, scenario):
-    try:
-        workspace = context.ai_bdd["workspace"]
-        status = _execution_status(getattr(scenario, "status", "unknown"))
-        failed_step, failure_message = _failure_details(scenario)
-        scenario_id = context.scenario_state.get("scenario_id", "")
-        for result in context.scenario_state.get("steps", []):
-            operation = result.get("operation")
-            if not scenario_id or not operation:
-                context.ai_bdd["execution_errors"].append({
-                    "scenario_id": scenario_id, "case_id": result.get("case_id"),
-                    "dataset_id": result.get("dataset_id"), "error_stage": result.get("error_stage", "trace"),
-                    "error_message": result.get("error_message") or "执行记录缺少 scenario_id/operation identity",
-                })
-                continue
-            record = ExecutionRecord(
-                scenario_id=scenario_id,
-                scenario_instance_id=context.scenario_state["scenario_instance_id"],
-                example_index=context.scenario_state.get("example_index"),
-                run_id=context.ai_bdd["run_id"],
-                operation_sequence=result["operation_sequence"], operation=operation,
-                case_id=result["case_id"], dataset_id=result.get("dataset_id"),
-                scenario_status=status, http_status_code=result.get("status_code"),
-                failed_step=failed_step, failure_message=failure_message,
-                request=redact_data(result.get("request", {}), workspace=workspace),
-                response_body=redact_response_body(result.get("response_body"), workspace=workspace),
-                response_headers=redact_data(result.get("response_headers", {}), workspace=workspace),
-                response_media_type=result.get("response_media_type", ""), source=result.get("source", "http"),
-                error_stage=result.get("error_stage", ""), error_message=result.get("error_message", ""),
-                framework_version=__version__,
-            )
-            payload = record.model_dump(mode="json")
-            if not workspace.model.security.redaction.include_response_body:
-                payload.pop("response_body", None)
-            context.ai_bdd["executions"].append(payload)
-    finally:
-        _close_resource(context.ai_bdd.get("api_runner"))
-        context.ai_bdd["api_runner"] = None
+    workspace = context.ai_bdd["workspace"]
+    status = _execution_status(getattr(scenario, "status", "unknown"))
+    failed_step, failure_message = _failure_details(scenario)
+    scenario_id = context.scenario_state.get("scenario_id", "")
+    for result in context.scenario_state.get("steps", []):
+        operation = result.get("operation")
+        if not scenario_id or not operation:
+            context.ai_bdd["execution_errors"].append({
+                "scenario_id": scenario_id, "case_id": result.get("case_id"),
+                "dataset_id": result.get("dataset_id"), "error_stage": result.get("error_stage", "trace"),
+                "error_message": result.get("error_message") or "执行记录缺少 scenario_id/operation identity",
+            })
+            continue
+        record = ExecutionRecord(
+            scenario_id=scenario_id,
+            scenario_instance_id=context.scenario_state["scenario_instance_id"],
+            example_index=context.scenario_state.get("example_index"),
+            run_id=context.ai_bdd["run_id"],
+            operation_sequence=result["operation_sequence"], operation=operation,
+            case_id=result["case_id"], dataset_id=result.get("dataset_id"),
+            scenario_status=status, http_status_code=result.get("status_code"),
+            failed_step=failed_step, failure_message=failure_message,
+            request=redact_data(result.get("request", {}), workspace=workspace),
+            response_body=redact_response_body(result.get("response_body"), workspace=workspace),
+            response_headers=redact_data(result.get("response_headers", {}), workspace=workspace),
+            response_media_type=result.get("response_media_type", ""), source=result.get("source", "http"),
+            error_stage=result.get("error_stage", ""), error_message=result.get("error_message", ""),
+            timings_ms=result.get("timings_ms", {}),
+            framework_version=__version__,
+        )
+        payload = record.model_dump(mode="json")
+        if not workspace.model.security.redaction.include_response_body:
+            payload.pop("response_body", None)
+        context.ai_bdd["executions"].append(payload)
 
 
 def after_all(context):

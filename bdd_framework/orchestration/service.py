@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+from time import perf_counter
 from typing import Iterable
 
 from bdd_framework.application.pipeline import PipelineResult, run_pipeline
@@ -23,6 +24,7 @@ from bdd_framework.domain import (
 )
 from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
 from bdd_framework.openapi.generator import generate_from_openapi
+from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.orchestration.models import (
     GateId,
     GateRecord,
@@ -145,10 +147,12 @@ def prepare_execution_assets(workspace: WorkspaceConfig) -> OrchestrationState:
     _require_status(state, "G0", {GateStatus.PASSED})
     _require_status(state, "G1", {GateStatus.APPROVED})
     _require_status(state, "G2", {GateStatus.APPROVED})
-    generated = generate_from_openapi(workspace=workspace)
+    operations = build_operation_index(workspace=workspace)
+    generated = generate_from_openapi(operations=operations, workspace=workspace)
     bindings = generate_bindings(
         workspace.design_feature_inputs(),
         workspace.binding_dir(),
+        operations=operations,
         workspace=workspace,
     )
     state.prepared_input_hashes = {
@@ -267,6 +271,7 @@ def run_gated_pipeline(
 
 
 def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> None:
+    refresh_started = perf_counter()
     current_hashes = {
         "requirements": _hash_paths([*workspace.raw_requirement_inputs(), *workspace.normalized_prd_inputs()]),
         "openapi": _hash_paths(workspace.openapi_inputs()),
@@ -274,12 +279,27 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
         "bindings": _hash_paths([workspace.binding_dir()]),
         "data": _hash_paths([workspace.case_dir(), workspace.dataset_dir()]),
     }
+    try:
+        binding_documents = load_binding_documents(workspace.binding_dir())
+        binding_load_error: Exception | None = None
+    except Exception as exc:
+        binding_documents = []
+        binding_load_error = exc
+    side_effects = _side_effect_snapshot(
+        workspace,
+        documents=binding_documents,
+        load_error=binding_load_error,
+    )
     state.input_hashes = current_hashes
     state.max_failure_iterations = workspace.orchestration()["max_failure_iterations"]
     _invalidate_changed_approval(state, "G1", current_hashes["requirements"], ("G2", "G3", "G4", "G5", "G7", "G9"))
     _invalidate_changed_approval(state, "G2", current_hashes["design"], ("G3", "G4", "G5", "G7", "G9"))
     if state.gates["G4"].status == GateStatus.APPROVED:
-        current_expectation_hash = _expectation_hash(workspace)
+        current_expectation_hash = _expectation_hash(
+            workspace,
+            documents=binding_documents,
+            load_error=binding_load_error,
+        )
         if state.gates["G7"].evidence_hash != current_expectation_hash:
             _reset_gate(state.gates["G4"], "业务预期发生变化，测试数据证据必须重新评审")
             _reset_gate(state.gates["G7"], "禁止静默修改业务预期；必须通过 G4 重新确认")
@@ -290,7 +310,7 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
     _invalidate_changed_approval(
         state,
         "G6",
-        _hash_json(_side_effect_snapshot(workspace)),
+        _hash_json(side_effects),
         ("G5", "G9"),
     )
 
@@ -323,7 +343,11 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
             )
         binding_status, binding_summary, binding_evidence = GateStatus.PENDING, summary, []
     else:
-        binding_status, binding_summary, binding_evidence = _binding_readiness(workspace)
+        binding_status, binding_summary, binding_evidence = _binding_readiness(
+            workspace,
+            documents=binding_documents,
+            load_error=binding_load_error,
+        )
     previous_binding_hash = state.gates["G3"].evidence_hash
     current_binding_hash = current_hashes["bindings"]
     if previous_binding_hash and previous_binding_hash != current_binding_hash:
@@ -336,7 +360,6 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
     if binding_status == GateStatus.PASSED:
         state.gates["G3"].evidence_hash = current_binding_hash
 
-    side_effects = _side_effect_snapshot(workspace)
     if not side_effects:
         _set_gate(state, "G6", GateStatus.NOT_APPLICABLE, "未发现 HTTP 或数据库写副作用")
     elif state.gates["G6"].status != GateStatus.APPROVED:
@@ -360,14 +383,23 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
             GateStatus.BLOCKED,
             f"失败迭代已超过上限 {state.max_failure_iterations}",
         )
+    state.last_refresh_duration_ms = round((perf_counter() - refresh_started) * 1000, 3)
     state.updated_at = datetime.now(timezone.utc)
 
 
-def _binding_readiness(workspace: WorkspaceConfig) -> tuple[GateStatus, str, list[str]]:
-    try:
-        documents = load_binding_documents(workspace.binding_dir())
-    except Exception as exc:
-        return GateStatus.BLOCKED, f"Binding 校验失败：{exc}", []
+def _binding_readiness(
+    workspace: WorkspaceConfig,
+    *,
+    documents=None,
+    load_error: Exception | None = None,
+) -> tuple[GateStatus, str, list[str]]:
+    if load_error is not None:
+        return GateStatus.BLOCKED, f"Binding 校验失败：{load_error}", []
+    if documents is None:
+        try:
+            documents = load_binding_documents(workspace.binding_dir())
+        except Exception as exc:
+            return GateStatus.BLOCKED, f"Binding 校验失败：{exc}", []
     if not documents:
         return GateStatus.PENDING, "尚未生成 Binding", []
     relevant = [
@@ -441,7 +473,12 @@ def _append_missing_evidence(issues: list[str], label: str, asset: dict) -> None
         issues.append(f"{label} 缺少字段证据：{missing}")
 
 
-def _side_effect_snapshot(workspace: WorkspaceConfig) -> list[dict[str, object]]:
+def _side_effect_snapshot(
+    workspace: WorkspaceConfig,
+    *,
+    documents=None,
+    load_error: Exception | None = None,
+) -> list[dict[str, object]]:
     effects: list[dict[str, object]] = [
         {
             "identity": f"database:{name}",
@@ -451,10 +488,13 @@ def _side_effect_snapshot(workspace: WorkspaceConfig) -> list[dict[str, object]]
         for name, config in sorted(workspace.databases().items())
         if config.get("write_enabled")
     ]
-    try:
-        documents = load_binding_documents(workspace.binding_dir())
-    except Exception:
+    if load_error is not None:
         return effects
+    if documents is None:
+        try:
+            documents = load_binding_documents(workspace.binding_dir())
+        except Exception:
+            return effects
     for _, document in documents:
         for binding in document.bindings:
             if binding.binding_status != BindingStatus.CONFIRMED:
@@ -713,16 +753,25 @@ def _hash_json(value: object) -> str:
     return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
-def _expectation_hash(workspace: WorkspaceConfig) -> str:
+def _expectation_hash(
+    workspace: WorkspaceConfig,
+    *,
+    documents=None,
+    load_error: Exception | None = None,
+) -> str:
     """Hash business expectations while excluding ordinary request-data corrections."""
     payload: dict[str, object] = {
         "design_hash": _hash_paths(workspace.design_feature_inputs()),
         "binding_expectations": [],
         "dataset_expectations": {},
     }
+    if load_error is not None:
+        return ""
     try:
         binding_expectations = []
-        for _, document in load_binding_documents(workspace.binding_dir()):
+        if documents is None:
+            documents = load_binding_documents(workspace.binding_dir())
+        for _, document in documents:
             for binding in document.bindings:
                 binding_expectations.append(
                     {

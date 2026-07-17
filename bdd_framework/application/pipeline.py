@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import shutil
 import subprocess
+from time import perf_counter
 from typing import Callable
 
+from bdd_framework import __version__
 from bdd_framework.application.cleanup import clean_generated_artifacts
 from bdd_framework.application.execution_service import run_behave
 from bdd_framework.bdd.compiler import compile_bindings
 from bdd_framework.infrastructure.manifest import record_generated
+from bdd_framework.infrastructure.yaml import dump_yaml
 from bdd_framework.openapi.generator import generate_from_openapi
+from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.application.report_service import generate_quality_reports
 from bdd_framework.binding.generator import generate_bindings
 from bdd_framework.config.workspace import (
@@ -21,6 +25,7 @@ from bdd_framework.config.workspace import (
     load_workspace_config,
     validate_workspace_inputs,
 )
+from bdd_framework.domain import ArtifactNames
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,8 @@ class PipelineResult:
     allure_report: Path | None
     run_id: str = ""
     execution_summary_path: Path | None = None
+    performance_summary_path: Path | None = None
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
 
 def run_pipeline(
@@ -43,7 +50,10 @@ def run_pipeline(
     generate_assets: bool = True,
 ) -> PipelineResult:
     """Run preflight, generation, binding, compilation, execution, and reporting."""
+    pipeline_started = perf_counter()
+    timings: dict[str, float] = {}
     config = workspace or load_workspace_config()
+    stage_started = perf_counter()
     errors = validate_workspace_inputs(config)
     if errors:
         raise WorkspaceConfigError("外置工作区预检失败：\n- " + "\n- ".join(errors))
@@ -53,21 +63,32 @@ def run_pipeline(
         raise WorkspaceConfigError(
             f"未发现已评审设计态业务 Gherkin：{config.design_feature_inputs()}"
         )
+    timings["preflight"] = _elapsed_ms(stage_started)
 
     should_clean = bool(config.behavior("clean_before_run", True)) if clean is None else clean
     if should_clean:
+        stage_started = perf_counter()
         clean_generated_artifacts(emit=emit, workspace=config)
+        timings["cleanup"] = _elapsed_ms(stage_started)
 
-    generated = generate_from_openapi(workspace=config) if generate_assets else []
+    stage_started = perf_counter()
+    operations = build_operation_index(workspace=config) if generate_assets else None
+    generated = (
+        generate_from_openapi(operations=operations, workspace=config)
+        if generate_assets
+        else []
+    )
     bindings = (
         generate_bindings(
             config.design_feature_inputs(),
             config.binding_dir(),
+            operations=operations,
             workspace=config,
         )
         if generate_assets
         else []
     )
+    timings["asset_generation"] = _elapsed_ms(stage_started)
     if emit:
         action = "generated" if generate_assets else "reused reviewed"
         emit(f"{action} cases/datasets: {len(generated) if generate_assets else 'existing'}")
@@ -76,29 +97,55 @@ def run_pipeline(
             f"{len(bindings) if generate_assets else 'existing'}"
         )
     fail_on_unresolved = bool(config.behavior("fail_on_unresolved_binding", True))
+    stage_started = perf_counter()
     compilation = compile_bindings(
         config.binding_dir(),
         config.executable_feature_dir(),
         fail_on_unresolved=fail_on_unresolved,
         workspace=config,
     )
+    timings["compilation"] = _elapsed_ms(stage_started)
 
+    stage_started = perf_counter()
     dry_run = run_behave(tags=tags, allure=False, dry_run=True, workspace=config)
+    timings["dry_run"] = _elapsed_ms(stage_started)
     if dry_run.exit_code:
-        return PipelineResult(tuple(compilation.feature_paths), (), dry_run.exit_code, None)
+        timings["total"] = _elapsed_ms(pipeline_started)
+        return PipelineResult(
+            tuple(compilation.feature_paths),
+            (),
+            dry_run.exit_code,
+            None,
+            timings_ms=timings,
+        )
+    stage_started = perf_counter()
     execution = run_behave(
         tags=tags,
         allure=allure,
         formatter="pretty",
         workspace=config,
     )
+    timings["execution"] = _elapsed_ms(stage_started)
     run_id = getattr(execution, "run_id", "")
+    stage_started = perf_counter()
     reports = generate_quality_reports(
         config,
         execution_summary_path=getattr(execution, "execution_summary_path", None),
         run_id=run_id or None,
     )
+    timings["reporting"] = _elapsed_ms(stage_started)
+    stage_started = perf_counter()
     allure_report = _generate_allure_html(config, run_id, emit) if allure else None
+    if allure:
+        timings["allure"] = _elapsed_ms(stage_started)
+    timings["total"] = _elapsed_ms(pipeline_started)
+    performance_summary = _write_performance_summary(
+        config,
+        run_id,
+        timings,
+        feature_count=len(compilation.feature_paths),
+        report_count=len(reports),
+    )
     return PipelineResult(
         tuple(compilation.feature_paths),
         tuple(reports),
@@ -106,7 +153,38 @@ def run_pipeline(
         allure_report,
         run_id,
         getattr(execution, "execution_summary_path", None),
+        performance_summary,
+        timings,
     )
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((perf_counter() - started) * 1000, 3)
+
+
+def _write_performance_summary(
+    config: WorkspaceConfig,
+    run_id: str,
+    timings_ms: dict[str, float],
+    *,
+    feature_count: int,
+    report_count: int,
+) -> Path | None:
+    if not run_id:
+        return None
+    path = config.run_evidence_dir(run_id) / ArtifactNames.PERFORMANCE_SUMMARY
+    dump_yaml(path, {
+        "schema_version": "1.0",
+        "framework_version": __version__,
+        "run_id": run_id,
+        "timings_ms": timings_ms,
+        "counts": {
+            "features": feature_count,
+            "reports": report_count,
+        },
+    })
+    record_generated([path], "performance_summary", cleanup=False, workspace=config)
+    return path
 
 
 def _generate_allure_html(

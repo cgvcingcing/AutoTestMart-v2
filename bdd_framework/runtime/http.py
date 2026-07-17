@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
+from time import perf_counter
 from typing import Any
 from urllib.parse import quote
 
@@ -14,7 +15,7 @@ from urllib3.util.retry import Retry
 
 from bdd_framework.config.redaction import redact_data
 from bdd_framework.config.workspace import WorkspaceConfig, ensure_within, load_workspace_config
-from bdd_framework.runtime.cases import get_case, get_dataset_for_case
+from bdd_framework.runtime.cases import RuntimeAssetSnapshot
 from bdd_framework.domain import OpenApiOperationIdentity
 from bdd_framework.runtime.templates import render_value
 
@@ -30,6 +31,7 @@ class ApiExecutionResult:
     response_headers: dict[str, str]
     response_media_type: str
     request: dict[str, Any]
+    timings_ms: dict[str, float] = field(default_factory=dict)
     source: str = "http"
     raw_response: requests.Response | None = field(default=None, repr=False)
 
@@ -44,6 +46,7 @@ class ApiExecutionResult:
             "response_headers": self.response_headers,
             "response_media_type": self.response_media_type,
             "request": self.request,
+            "timings_ms": self.timings_ms,
             "source": self.source,
         }
 
@@ -77,6 +80,7 @@ class ApiCaseRunner:
         runtime_params: dict[str, Any] | None = None,
         session: requests.Session | None = None,
         workspace: WorkspaceConfig | None = None,
+        assets: RuntimeAssetSnapshot | None = None,
     ):
         self.workspace = workspace or load_workspace_config()
         self.runtime_params = runtime_params or {}
@@ -84,6 +88,16 @@ class ApiCaseRunner:
         self._owns_session = session is None
         self._closed = False
         self.session = session if session is not None else _build_session(self.transport)
+        self._assets = assets
+
+    def set_runtime_params(self, runtime_params: dict[str, Any]) -> None:
+        """Replace scenario-local parameters without rebuilding run-scoped resources."""
+        self.runtime_params = runtime_params
+
+    def _runtime_assets(self) -> RuntimeAssetSnapshot:
+        if self._assets is None:
+            self._assets = RuntimeAssetSnapshot.load(self.workspace)
+        return self._assets
 
     def close(self) -> None:
         """Close the session when this runner created it."""
@@ -93,8 +107,11 @@ class ApiCaseRunner:
 
     def run(self, case_id: str, dataset_id: str | None, operation_sequence: int) -> ApiExecutionResult:
         operation: dict[str, Any] = {}
+        total_started = perf_counter()
+        timings: dict[str, float] = {}
+        stage_started = perf_counter()
         try:
-            case = get_case(case_id, self.workspace)
+            case = self._runtime_assets().case(case_id)
             operation = dict(case["openapi"])
             identity = OpenApiOperationIdentity.model_validate(operation)
         except Exception as exc:
@@ -103,18 +120,22 @@ class ApiCaseRunner:
                 case_id=case_id, dataset_id=dataset_id,
                 operation_sequence=operation_sequence, stage="case_load", operation=operation,
             ) from None
+        timings["case_load"] = _elapsed_ms(stage_started)
+        stage_started = perf_counter()
         try:
-            dataset = get_dataset_for_case(dataset_id, case, self.workspace)
+            dataset = self._runtime_assets().dataset_for_case(dataset_id, case)
         except Exception as exc:
             raise ApiExecutionError(
                 f"加载接口数据集失败：{redact_data(exc, workspace=self.workspace)}",
                 case_id=case_id, dataset_id=dataset_id,
                 operation_sequence=operation_sequence, stage="dataset_load", operation=operation,
             ) from None
+        timings["dataset_load"] = _elapsed_ms(stage_started)
 
         env = self.workspace.environment()
         dataset_variables = {**env, **dataset, **self.runtime_params}
         try:
+            stage_started = perf_counter()
             rendered_dataset = render_value(dataset, dataset_variables)
             variables = {**env, **rendered_dataset, **self.runtime_params}
             request_config = render_value(case["request"], variables)
@@ -132,7 +153,9 @@ class ApiCaseRunner:
                 case_id=case_id, dataset_id=dataset_id,
                 operation_sequence=operation_sequence, stage="request_prepare", operation=operation,
             ) from None
+        timings["request_prepare"] = _elapsed_ms(stage_started)
         try:
+            stage_started = perf_counter()
             response = self.session.request(**_request_arguments(request_config, self.transport))
         except Exception as exc:
             raise ApiExecutionError(
@@ -141,7 +164,9 @@ class ApiCaseRunner:
                 operation_sequence=operation_sequence, stage="http_request", request=request_config,
                 operation=operation,
             ) from None
+        timings["http_request"] = _elapsed_ms(stage_started)
 
+        stage_started = perf_counter()
         media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if media_type == "application/json" or (media_type.startswith("application/") and media_type.endswith("+json")):
             try:
@@ -152,11 +177,13 @@ class ApiCaseRunner:
             body = response.text
         else:
             body = response.content
+        timings["response_parse"] = _elapsed_ms(stage_started)
+        timings["total"] = _elapsed_ms(total_started)
         return ApiExecutionResult(
             case_id=case_id, dataset_id=dataset_id, operation_sequence=operation_sequence,
             operation=identity, status_code=response.status_code, response_body=body,
             response_headers=dict(response.headers), response_media_type=media_type,
-            request=request_config, raw_response=response,
+            request=request_config, timings_ms=timings, raw_response=response,
         )
 
 
@@ -182,6 +209,10 @@ def _build_session(config: dict[str, Any]) -> requests.Session:
     if proxy:
         session.proxies.update({"http": proxy, "https": proxy})
     return session
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((perf_counter() - started) * 1000, 3)
 
 
 def _request_arguments(request_config: dict[str, Any], transport: dict[str, Any]) -> dict[str, Any]:

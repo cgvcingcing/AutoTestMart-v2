@@ -91,4 +91,4 @@ autotestmart --config "$CFG" ai pipeline
 
 ## 7. 报告汇总
 
-读取 `ai status --json-output`、`latest-run.yaml` 和对应 `reports/.../runs/<run_id>/`。G9 未通过时不得宣称完成；应明确报告阻塞门禁和下一步人工动作。Scenario ID 覆盖、Scenario Instance 结果和 Operation 结果必须分开汇总。
+读取 `ai status --json-output`、`latest-run.yaml`、对应 `reports/.../runs/<run_id>/` 和 `runtime/runs/<run_id>/performance_summary.yaml`。G9 未通过时不得宣称完成；应明确报告阻塞门禁和下一步人工动作。Scenario ID 覆盖、Scenario Instance 结果和 Operation 结果必须分开汇总；性能结论必须引用阶段或 Operation 的实际耗时证据。

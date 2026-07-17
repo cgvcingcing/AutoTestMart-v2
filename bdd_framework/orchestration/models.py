@@ -59,4 +59,5 @@ class OrchestrationState(StrictModel):
     retry_analysis_required: bool = False
     last_exit_code: int | None = None
     last_run_id: str = ""
+    last_refresh_duration_ms: float = Field(default=0.0, ge=0)
     history: list[HistoryEvent] = Field(default_factory=list)

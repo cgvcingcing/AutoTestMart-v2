@@ -12,8 +12,14 @@ import requests
 from bdd_framework.ai.artifacts import generate_bdd
 from bdd_framework.behave_support import install_behave_support
 from bdd_framework.cli import main
+from bdd_framework.config.workspace import load_workspace_config
 from bdd_framework.openapi.index import build_operation_index
-from bdd_framework.openapi.runtime import OpenApiRuntimeValidationError, validate_execution
+from bdd_framework.openapi.runtime import (
+    OpenApiRuntimeValidationError,
+    OpenApiRuntimeValidator,
+    validate_execution,
+)
+from bdd_framework.runtime.cases import RuntimeAssetSnapshot
 from bdd_framework.runtime.http import (
     ApiCaseRunner,
     ApiExecutionError,
@@ -76,6 +82,32 @@ paths:
     invalid = _response("http://127.0.0.1:9/items/item-1", 200, b'{"id":1}')
     with pytest.raises(OpenApiRuntimeValidationError, match="OpenAPI operation 校验失败"):
         validate_execution(identity, invalid)
+
+
+def test_run_scoped_openapi_validator_builds_source_once(workspace_factory, monkeypatch):
+    workspace_factory()
+    identity = build_operation_index()[0].identity
+    valid = _response("http://127.0.0.1:9/ping", 200, b'{"status":"ok"}')
+    original = __import__(
+        "bdd_framework.openapi.runtime",
+        fromlist=["OpenAPI"],
+    ).OpenAPI.from_dict
+    calls = []
+
+    def tracked_from_dict(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "bdd_framework.openapi.runtime.OpenAPI.from_dict",
+        tracked_from_dict,
+    )
+    validator = OpenApiRuntimeValidator()
+
+    validate_execution(identity, valid, validator=validator)
+    validate_execution(identity, valid, validator=validator)
+
+    assert calls == [True]
 
 
 def test_runtime_validation_normalizes_java_generator_placeholder_schemas(workspace_factory):
@@ -258,10 +290,9 @@ def test_api_case_runner_redacts_transport_error_and_suppresses_sensitive_cause(
     monkeypatch,
 ):
     workspace_factory()
-    runner = ApiCaseRunner()
-    monkeypatch.setattr(
-        "bdd_framework.runtime.http.get_case",
-        lambda case_id, workspace: {
+    runner = ApiCaseRunner(assets=RuntimeAssetSnapshot(
+        cases={"api.ping": {
+            "id": "api.ping",
             "openapi": {
                 "source_id": "fixture-source",
                 "operation_id": "getPing",
@@ -269,12 +300,10 @@ def test_api_case_runner_redacts_transport_error_and_suppresses_sensitive_cause(
                 "path": "/ping",
             },
             "request": {"method": "GET", "url": "https://example.test/ping"},
-        },
-    )
-    monkeypatch.setattr(
-        "bdd_framework.runtime.http.get_dataset_for_case",
-        lambda dataset_id, case, workspace: {},
-    )
+        }},
+        datasets={},
+        external_data={},
+    ))
     monkeypatch.setattr(
         runner.session,
         "request",
@@ -301,28 +330,37 @@ def test_api_case_runner_renders_runtime_templates_inside_dataset_values(
     monkeypatch,
 ):
     workspace_factory()
-    runner = ApiCaseRunner(runtime_params={"runEpochSeconds": 1783900800})
-    monkeypatch.setattr(
-        "bdd_framework.runtime.http.get_case",
-        lambda case_id, workspace: {
-            "openapi": {
-                "source_id": "fixture-source",
-                "operation_id": "calculate",
-                "method": "POST",
-                "path": "/calculate",
+    operation = {
+        "source_id": "fixture-source",
+        "operation_id": "calculate",
+        "method": "POST",
+        "path": "/calculate",
+    }
+    runner = ApiCaseRunner(
+        runtime_params={"runEpochSeconds": 1783900800},
+        assets=RuntimeAssetSnapshot(
+            cases={
+                "api.calculate": {
+                    "id": "api.calculate",
+                    "openapi": {**operation},
+                    "request": {
+                        "method": "POST",
+                        "url": "https://example.test/calculate",
+                        "json": {"evaluateTime": "{{ evaluateTime }}"},
+                    },
+                },
             },
-            "request": {
-                "method": "POST",
-                "url": "https://example.test/calculate",
-                "json": {"evaluateTime": "{{ evaluateTime }}"},
+            datasets={
+                "api.calculate.positive": {
+                    "case_id": "api.calculate",
+                    "operation": operation,
+                    "values": {
+                        "evaluateTime": "{{ (runEpochSeconds + 900) | utc_iso8601 }}",
+                    },
+                },
             },
-        },
-    )
-    monkeypatch.setattr(
-        "bdd_framework.runtime.http.get_dataset_for_case",
-        lambda dataset_id, case, workspace: {
-            "evaluateTime": "{{ (runEpochSeconds + 900) | utc_iso8601 }}",
-        },
+            external_data={},
+        ),
     )
     captured = {}
 
@@ -341,6 +379,84 @@ def test_api_case_runner_renders_runtime_templates_inside_dataset_values(
 
     assert captured["json"] == {"evaluateTime": "2026-07-13T00:15:00Z"}
     runner.close()
+
+
+def test_api_case_runner_loads_runtime_assets_once(workspace_factory, monkeypatch):
+    workspace_factory()
+    operation = {
+        "source_id": "fixture-source",
+        "operation_id": "getPing",
+        "method": "GET",
+        "path": "/ping",
+    }
+    snapshot = RuntimeAssetSnapshot(
+        cases={
+            "api.ping": {
+                "id": "api.ping",
+                "openapi": operation,
+                "request": {"method": "GET", "url": "https://example.test/ping"},
+            }
+        },
+        datasets={},
+        external_data={},
+    )
+    loads = []
+    monkeypatch.setattr(
+        RuntimeAssetSnapshot,
+        "load",
+        classmethod(lambda cls, workspace: loads.append(workspace) or snapshot),
+    )
+    runner = ApiCaseRunner()
+
+    def request(**kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "application/json"
+        response._content = b'{"status":"ok"}'
+        response.request = requests.Request("GET", kwargs["url"]).prepare()
+        return response
+
+    monkeypatch.setattr(runner.session, "request", request)
+
+    runner.run("api.ping", None, 1)
+    runner.run("api.ping", None, 2)
+
+    assert loads == [runner.workspace]
+    runner.close()
+
+
+def test_dynamic_sql_external_data_is_reloaded_per_operation(workspace_factory, monkeypatch):
+    workspace_factory()
+    workspace = load_workspace_config()
+    operation = {
+        "source_id": "fixture-source",
+        "operation_id": "getPing",
+        "method": "GET",
+        "path": "/ping",
+    }
+    case = {"id": "api.ping", "openapi": operation}
+    dataset = {"case_id": "api.ping", "operation": operation, "values": {}}
+    loads = []
+
+    def dynamic_data(_workspace):
+        loads.append(True)
+        return {"datasets": {"api.ping.dynamic": {"value": len(loads)}}}
+
+    monkeypatch.setattr("bdd_framework.runtime.cases.load_external_data", dynamic_data)
+    snapshot = RuntimeAssetSnapshot(
+        cases={"api.ping": case},
+        datasets={"api.ping.dynamic": dataset},
+        external_data={},
+        workspace=workspace,
+        dynamic_external_data=True,
+    )
+
+    first = snapshot.dataset_for_case("api.ping.dynamic", case)
+    second = snapshot.dataset_for_case("api.ping.dynamic", case)
+
+    assert first == {"value": 1}
+    assert second == {"value": 2}
+    assert loads == [True, True]
 
 
 def test_click_cli_validates_external_workspace(workspace_factory):

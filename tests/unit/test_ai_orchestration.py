@@ -14,6 +14,7 @@ from bdd_framework.domain import ArtifactNames, LatestRunManifest
 from bdd_framework.cli import main
 from bdd_framework.config.workspace import WorkspaceConfigError, load_workspace_config
 from bdd_framework.orchestration.models import GateStatus
+from bdd_framework.orchestration import service as orchestration_service
 from bdd_framework.orchestration.service import (
     approve_gate,
     initialize_orchestration,
@@ -105,6 +106,42 @@ def test_orchestration_requires_human_approvals_and_locks_expectations(workspace
     assert state.gates["G4"].status == GateStatus.APPROVED
     assert state.gates["G6"].status == GateStatus.NOT_APPLICABLE
     assert state.gates["G7"].status == GateStatus.PASSED
+
+
+def test_refresh_loads_binding_documents_once(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    original = orchestration_service.load_binding_documents
+    calls = []
+
+    def tracked_load(binding_dir):
+        calls.append(binding_dir)
+        return original(binding_dir)
+
+    monkeypatch.setattr(orchestration_service, "load_binding_documents", tracked_load)
+
+    refresh_orchestration_state(workspace)
+
+    assert calls == [workspace.binding_dir()]
+
+
+def test_prepare_builds_openapi_index_once(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    initialize_orchestration(workspace)
+    approve_gate(workspace, "G1", reviewer="tester", note="需求已确认")
+    approve_gate(workspace, "G2", reviewer="tester", note="设计已确认")
+    original = orchestration_service.build_operation_index
+    calls = []
+
+    def tracked_build(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(orchestration_service, "build_operation_index", tracked_build)
+
+    prepare_execution_assets(workspace)
+
+    assert calls == [True]
 
 
 def test_g6_requires_approval_for_mutating_http_operation(workspace_factory):

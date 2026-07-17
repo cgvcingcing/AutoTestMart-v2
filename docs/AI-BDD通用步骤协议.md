@@ -135,7 +135,7 @@ datasets:
 
 生成器只采用 OpenAPI 中显式的 `example`、`default`、`const`、`enum`。其他被请求模板引用的字段进入 `unresolved_fields`；`minimum` 等约束不能冒充样例。
 
-Case 不保存响应 Schema。schema 断言在运行时根据 Case 的 operation identity 重新读取外置 OpenAPI，并由 openapi-core 校验 prepared request 和 response。
+Case 不保存响应 Schema。schema 断言在运行时根据 Case 的 operation identity 使用外置 OpenAPI，并由 openapi-core 校验 prepared request 和 response；同一正式 run 只构建一次 operation index，并按 OpenAPI source 复用 validator，下一次 run 重新加载外置规范。
 
 ## 7. 通用步骤
 
@@ -184,6 +184,8 @@ scenario_id + operation_sequence + complete operation identity + case_id + datas
 ```
 
 请求构造失败仍记录 Execution，`error_stage=request_prepare`；敏感 header、Cookie、query、body 和异常文本在持久化前脱敏。
+
+成功 Operation 的 `timings_ms` 只保存 Case/Dataset 加载、请求构造、HTTP、响应解析、OpenAPI 校验和总耗时，不包含请求值或响应内容。Pipeline 另在 run 目录生成 `performance_summary.yaml`，用于区分预检、资产生成、编译、dry-run、正式执行和报告耗时。
 
 `run_id` 隔离不同正式执行。`response_body` 是受策略控制的可选证据：`include_response_body=false` 时字段不持久化；超过大小上限或为二进制时只保存元数据和 SHA-256。响应 header 与响应 body 使用同一递归脱敏边界。正式 run 的 Execution、质量报告和 Allure 证据在 manifest 中登记为 `cleanup: false`，普通 `clean` 不删除；由项目的数据保留制度在归档、审计期结束后显式处置。
 

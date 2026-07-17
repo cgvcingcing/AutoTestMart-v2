@@ -1,11 +1,13 @@
 """Generic Behave steps for confirmed API bindings."""
 
+from time import perf_counter
+
 from behave import then, when
 
 from bdd_framework.behave_support.attachments import attach_json
 from bdd_framework.runtime.assertions import assert_jsonpath_equals, assert_status_code
 from bdd_framework.runtime.extraction import extract_first_non_empty, extract_one
-from bdd_framework.openapi.runtime import validate_execution
+from bdd_framework.openapi.runtime import OpenApiRuntimeValidator, validate_execution
 from bdd_framework.config.redaction import redact_data
 from bdd_framework.runtime.http import ApiCaseRunner, ApiExecutionError
 
@@ -52,11 +54,23 @@ def step_assert_openapi_operation(context):
     execution = context.ai_bdd.get("last_execution")
     if execution is None or execution.raw_response is None:
         raise AssertionError("尚未完成 HTTP 执行，无法校验 OpenAPI operation")
-    validate_execution(
-        execution.operation,
-        execution.raw_response,
-        workspace=context.ai_bdd["workspace"],
-    )
+    validator = context.ai_bdd.get("openapi_validator")
+    if validator is None:
+        validator = OpenApiRuntimeValidator(context.ai_bdd["workspace"])
+        context.ai_bdd["openapi_validator"] = validator
+    started = perf_counter()
+    try:
+        validate_execution(
+            execution.operation,
+            execution.raw_response,
+            workspace=context.ai_bdd["workspace"],
+            validator=validator,
+        )
+    finally:
+        execution.timings_ms["openapi_validation"] = round(
+            (perf_counter() - started) * 1000,
+            3,
+        )
 
 
 def _last_response(context, action):
@@ -74,6 +88,8 @@ def _execute_case(context, case_id, dataset_id, sequence):
             workspace=context.ai_bdd["workspace"],
         )
         context.ai_bdd["api_runner"] = runner
+    else:
+        runner.set_runtime_params(context.ai_bdd["params"])
     try:
         execution = runner.run(case_id=case_id, dataset_id=dataset_id, operation_sequence=sequence)
         result = execution.as_dict()

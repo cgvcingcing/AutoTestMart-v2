@@ -29,6 +29,7 @@ def generate_from_openapi(
     case_dir: Path | None = None,
     dataset_dir: Path | None = None,
     workspace: WorkspaceConfig | None = None,
+    operations: list[OpenApiOperation] | None = None,
 ) -> list[GeneratedArtifacts]:
     """Generate Case and Dataset scaffolds from OpenAPI operations."""
     config = workspace or load_workspace_config()
@@ -36,7 +37,7 @@ def generate_from_openapi(
     dataset_dir = dataset_dir or config.dataset_dir()
     case_dir = ensure_within(case_dir, (config.generated_root,))
     dataset_dir = ensure_within(dataset_dir, (config.generated_root,))
-    operations = build_operation_index(workspace=config)
+    operations = build_operation_index(workspace=config) if operations is None else operations
     policy = config.generation()
     if operation_id:
         selected = operations_by_id(operations, operation_id, source_id)

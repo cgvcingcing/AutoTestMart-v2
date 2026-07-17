@@ -191,7 +191,8 @@ def ai_pipeline_command(tags: str | None, allure: bool, workspace: WorkspaceConf
     click.echo(
         f"run: {result.run_id or 'not-started'}; features: {len(result.feature_paths)}; "
         f"reports: {len(result.report_paths)}; "
-        f"G9: {state.gates['G9'].status.value}"
+        f"G9: {state.gates['G9'].status.value}; "
+        f"performance: {result.performance_summary_path or 'not-created'}"
     )
     if result.behave_exit_code:
         raise SystemExit(result.behave_exit_code)
@@ -364,7 +365,8 @@ def pipeline_command(
     )
     click.echo(
         f"run: {result.run_id or 'not-started'}; features: {len(result.feature_paths)}; "
-        f"reports: {len(result.report_paths)}"
+        f"reports: {len(result.report_paths)}; "
+        f"performance: {result.performance_summary_path or 'not-created'}"
     )
     if result.behave_exit_code:
         raise SystemExit(result.behave_exit_code)

@@ -56,6 +56,7 @@ class ArtifactNames:
     UNIFIED_REPORT = "unified_quality_report.md"
     CONTRACT_NDJSON = "schemathesis.ndjson"
     CONTRACT_SUMMARY = "schemathesis_summary.md"
+    PERFORMANCE_SUMMARY = "performance_summary.yaml"
 
 
 def normalize_api_path(value: str) -> str:
@@ -394,6 +395,7 @@ class ExecutionRecord(StrictModel):
     source: str = "http"
     error_stage: str = ""
     error_message: str = ""
+    timings_ms: dict[str, float] = Field(default_factory=dict)
     framework_version: str = ""
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

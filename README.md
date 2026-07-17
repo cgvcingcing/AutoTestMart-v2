@@ -152,6 +152,7 @@ $ATM --config "$CFG" ai pipeline
 ```
 
 `ai status` 是严格只读命令：不刷新门禁、不更新 `updated_at`、不创建目录，也不要求展开与状态读取无关的 secret 环境变量。外置输入、Binding 或数据被人工修改后使用 `ai refresh` 显式刷新；其他变更命令也会在自己的事务内刷新并原子持久化。
+状态中的 `last_refresh_duration_ms` 记录最近一次门禁派生计算耗时，可与 run 级 `performance_summary.yaml` 一起定位慢阶段。
 
 失败重试前必须使用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
 
@@ -169,6 +170,8 @@ $ATM --config "$CFG" ai pipeline
 - Spring/Java 兼容默认关闭；启用时只转换运行时副本，nullable 仅接受 `Schema.property` 精确白名单，不按描述文本猜测。
 - 所有持久化执行证据在写入前递归脱敏。
 - 每次正式执行生成独立 `run_id`；`latest-execution.yaml` 指向最新 Execution，完整报告生成后 `latest-run.yaml` 才指向对应 run。
+- 正式 run 内复用已校验的 Case/Dataset、静态外部数据、OpenAPI operation index/validator 和 HTTP Session；`sql_query` 数据源仍按 Operation 动态读取，避免缓存陈旧数据库结果。
+- `runtime/runs/<run_id>/performance_summary.yaml` 记录预检、资产生成、编译、dry-run、执行和报告阶段耗时；每条 Execution 记录 Case/Dataset 加载、请求构造、HTTP、响应解析和 OpenAPI 校验耗时，不保存业务值。
 - G6 同时覆盖非只读 HTTP operation 与数据库 mutation；G9 要求全部 confirmed API Scenario Instance 具备互斥 passed 终态和完整 run 隔离报告。
 - `security.redaction.include_response_body` 控制是否持久化响应体；脱敏后超出 `max_response_body_bytes` 时只保留大小和 SHA-256，二进制响应只保留元数据。
 
