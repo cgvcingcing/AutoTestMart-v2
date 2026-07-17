@@ -51,8 +51,8 @@ scenario_id
 - RapidFuzz：可解释的候选 operation 排序。
 - Click：统一 CLI。
 - Schemathesis：补充式契约测试。
-- SQLAlchemy + PyMySQL：读写分离的 MySQL 连接池和绑定参数 SQL。
-- SQLGlot + Tenacity：SQL AST 安全门禁、受控 INSERT/UPDATE/DELETE 和最终一致性轮询。
+- SQLAlchemy + PyMySQL：MySQL 连接池、JDBC 实例地址转换和绑定参数 SQL。
+- SQLGlot + Tenacity：跨库表 SQL AST 权限门禁、受控 INSERT/UPDATE/DELETE 和最终一致性轮询。
 - Template provider / 可选 LiteLLM：生成待人工评审的上游草稿。
 
 Template provider 只生成结构化脚手架，不声称理解需求，也不会绕过人工确认。

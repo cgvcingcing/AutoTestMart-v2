@@ -55,7 +55,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 | CLI | Click | 命令入口、参数解析、用户输出和退出码 |
 | 契约探索 | Schemathesis | 外置配置、报告和脱敏 |
 | AI provider | LiteLLM（可选） | 不伪造事实的草稿协议 |
-| 数据库 | SQLAlchemy + SQLGlot + Tenacity | 命名 SQL、读写隔离、安全门禁、事务与脱敏证据 |
+| 数据库 | SQLAlchemy + SQLGlot + Tenacity | 命名 SQL、实例/库/表授权、安全门禁、事务与脱敏证据 |
 
 报告关联、Binding 审核、资产 ownership 等属于项目领域规则，没有合适的通用框架替代，因此保留薄实现并通过回归测试约束。
 
@@ -67,7 +67,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 - 不把 UI 结果转换成 API 成功。
 - 不把 `minimum`、类型默认值或随机值伪装为业务测试数据。
 - 不在仓库内保存正式输入、生成资产、运行数据、报告、venv 或固定业务 fixture。
-- 不提供任意 SQL 控制台；数据库能力仅允许外置命名 SELECT/INSERT/UPDATE/DELETE，并受独立凭据、白名单、环境保护和行数上限约束。
+- 不提供任意 SQL 控制台；数据库能力仅允许外置命名 SELECT/INSERT/UPDATE/DELETE，并受实例/库/表 permission、G6 和行数上限约束。
 
 ## 5. 真实基准链现状与下一阶段
 

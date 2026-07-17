@@ -159,6 +159,35 @@ def test_g6_requires_approval_for_mutating_http_operation(workspace_factory):
     assert state.gates["G6"].status == GateStatus.APPROVED
 
 
+def test_g6_requires_approval_for_database_permissions_without_exposing_password(workspace_factory):
+    roots, _ = _reviewable_workspace(workspace_factory)
+    config = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    config["databases"] = {
+        "marketing": {
+            "url": "jdbc:mysql://db.test:3306/",
+            "username": "tester",
+            "password": "database-secret",
+            "access": {
+                "marketing_system_manage": {
+                    "tables": ["*"],
+                    "permissions": ["select", "insert", "update", "delete"],
+                }
+            },
+        }
+    }
+    roots["config"].write_text(
+        yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    workspace = load_workspace_config()
+
+    state = initialize_orchestration(workspace)
+
+    assert state.gates["G6"].status == GateStatus.PENDING
+    assert "database:marketing:marketing_system_manage" in state.gates["G6"].summary
+    assert "database-secret" not in str(state.model_dump(mode="json"))
+
+
 def test_g4_requires_structured_evidence_for_resolved_fields(workspace_factory):
     _, workspace = _reviewable_workspace(workspace_factory)
     initialize_orchestration(workspace)

@@ -129,13 +129,21 @@ generation:
   positive_status: null
   negative_status_by_reason: {}
 
-# 不使用数据库时保留空对象或删除整个模块。
+# 不使用数据库时保留空对象或删除整个模块。实际密码只允许写入仓库外正式配置。
 databases: {}
 # databases:
-#   primary:
-#     dialect: mysql
-#     url_env: AUTOTESTMART_READ_DB_URL
-#     write_enabled: false
+#   marketing_mysql:
+#     url: jdbc:mysql://db.test:3306/
+#     username: test_user
+#     password: replace-with-test-password
+#     access:
+#       marketing_system_manage:
+#         tables: ["*"]
+#         permissions: [select, insert, update, delete]
+#       marketing_system_runtime:
+#         tables: ["*"]
+#         permissions: [select, insert, update, delete]
+#     max_affected_rows: 20
 #     pool_size: 5
 #     max_overflow: 2
 #     pool_recycle_seconds: 1800
@@ -154,7 +162,7 @@ data_sources: []
 #     encoding: utf-8-sig
 #   - name: test_record_candidates
 #     type: sql_query
-#     query_id: primary.test_record_by_id
+#     query_id: marketing_system_manage.test_record_by_id
 #     parameters:
 #       record_id: ${SEED_RECORD_ID}
 #     table: test_record_candidates

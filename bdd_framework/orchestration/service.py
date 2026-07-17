@@ -479,15 +479,19 @@ def _side_effect_snapshot(
     documents=None,
     load_error: Exception | None = None,
 ) -> list[dict[str, object]]:
-    effects: list[dict[str, object]] = [
-        {
-            "identity": f"database:{name}",
-            "classification": "mutating",
-            "reason": "database write capability enabled",
-        }
-        for name, config in sorted(workspace.databases().items())
-        if config.get("write_enabled")
-    ]
+    effects: list[dict[str, object]] = []
+    for instance_name, config in sorted(workspace.databases().items()):
+        for database_name, grant in sorted(dict(config.get("access", {})).items()):
+            permissions = sorted(
+                {str(item) for item in grant.get("permissions", [])}
+                & {"insert", "update", "delete"}
+            )
+            if permissions:
+                effects.append({
+                    "identity": f"database:{instance_name}:{database_name}",
+                    "classification": "mutating",
+                    "reason": "database write permissions enabled: " + ",".join(permissions),
+                })
     if load_error is not None:
         return effects
     if documents is None:

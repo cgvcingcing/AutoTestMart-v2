@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 PathList = str | list[str]
@@ -248,15 +249,42 @@ class DataSourceConfig(ConfigModel):
         return self
 
 
+DatabasePermission = Literal["select", "insert", "update", "delete"]
+
+
+class DatabaseAccessConfig(ConfigModel):
+    tables: list[str] = Field(min_length=1)
+    permissions: list[DatabasePermission] = Field(min_length=1)
+
+    @field_validator("tables")
+    @classmethod
+    def normalize_tables(cls, value: list[str]) -> list[str]:
+        normalized = [item.strip().lower() for item in value if item.strip()]
+        if not normalized:
+            raise ValueError("tables 不得为空")
+        if "*" in normalized and normalized != ["*"]:
+            raise ValueError("tables 使用 * 时不得同时配置其他表")
+        for table in normalized:
+            if table != "*" and not re.fullmatch(r"[A-Za-z0-9_$-]+", table):
+                raise ValueError(f"非法表名：{table}")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("tables 不得包含重复项")
+        return normalized
+
+    @field_validator("permissions")
+    @classmethod
+    def unique_permissions(cls, value: list[DatabasePermission]) -> list[DatabasePermission]:
+        if len(value) != len(set(value)):
+            raise ValueError("permissions 不得包含重复项")
+        return value
+
+
 class DatabaseConfig(ConfigModel):
-    dialect: Literal["mysql"] = "mysql"
-    url_env: str = Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    write_enabled: bool = False
-    write_url_env: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    allowed_write_tables: list[str] = Field(default_factory=list)
+    url: str = Field(min_length=1)
+    username: str = Field(min_length=1)
+    password: SecretStr = Field(min_length=1)
+    access: dict[str, DatabaseAccessConfig] = Field(min_length=1)
     max_affected_rows: int = Field(default=100, ge=1, le=10000)
-    write_guard_env: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    write_guard_allowed_values: list[str] = Field(default_factory=list)
     pool_size: int = Field(default=5, ge=1, le=50)
     max_overflow: int = Field(default=2, ge=0, le=50)
     pool_recycle_seconds: int = Field(default=1800, ge=30)
@@ -266,36 +294,36 @@ class DatabaseConfig(ConfigModel):
     max_rows: int = Field(default=1000, ge=1, le=10000)
     evidence_max_rows: int = Field(default=20, ge=0, le=1000)
 
-    @field_validator("allowed_write_tables")
+    @field_validator("url")
     @classmethod
-    def normalize_allowed_write_tables(cls, value: list[str]) -> list[str]:
-        return [item.strip().lower() for item in value if item.strip()]
+    def validate_instance_url(cls, value: str) -> str:
+        normalized = value.strip()
+        raw = normalized.removeprefix("jdbc:")
+        parsed = urlsplit(raw)
+        if parsed.scheme != "mysql" or not parsed.hostname:
+            raise ValueError("url 必须是 jdbc:mysql://host:port/ 或 mysql://host:port/")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("url 不得包含账号密码；请使用 username/password")
+        if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+            raise ValueError("url 只声明 MySQL 实例；数据库由 access 显式授权")
+        try:
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("url 端口无效") from exc
+        return normalized
 
-    @field_validator("write_guard_allowed_values")
+    @field_validator("access")
     @classmethod
-    def normalize_write_guard_values(cls, value: list[str]) -> list[str]:
-        return [item.strip() for item in value if item.strip()]
+    def validate_access(cls, value: dict[str, DatabaseAccessConfig]) -> dict[str, DatabaseAccessConfig]:
+        for database in value:
+            if not re.fullmatch(r"[A-Za-z0-9_$-]+", database):
+                raise ValueError(f"非法数据库名：{database}")
+        return value
 
     @model_validator(mode="after")
-    def validate_database_limits_and_write_boundary(self) -> "DatabaseConfig":
+    def validate_database_limits(self) -> "DatabaseConfig":
         if self.evidence_max_rows > self.max_rows:
             raise ValueError("evidence_max_rows 不得大于 max_rows")
-        if len(self.allowed_write_tables) != len(set(self.allowed_write_tables)):
-            raise ValueError("allowed_write_tables 不得包含重复表名")
-        if self.write_enabled:
-            if self.write_url_env == self.url_env:
-                raise ValueError("启用数据库写能力时 write_url_env 必须与 url_env 使用不同环境变量")
-            missing = []
-            if not self.write_url_env:
-                missing.append("write_url_env")
-            if not self.allowed_write_tables:
-                missing.append("allowed_write_tables")
-            if not self.write_guard_env:
-                missing.append("write_guard_env")
-            if not self.write_guard_allowed_values:
-                missing.append("write_guard_allowed_values")
-            if missing:
-                raise ValueError("启用数据库写能力时必须配置：" + ", ".join(missing))
         return self
 
 
@@ -324,3 +352,17 @@ class WorkspaceConfigModel(ConfigModel):
     data_sources: list[DataSourceConfig] = Field(default_factory=list)
     dataset_templates: dict[str, Any] = Field(default_factory=dict)
     behavior: BehaviorConfig = Field(default_factory=BehaviorConfig)
+
+    @model_validator(mode="after")
+    def validate_database_ownership(self) -> "WorkspaceConfigModel":
+        owners: dict[str, str] = {}
+        for instance_name, instance in self.databases.items():
+            for database_name in instance.access:
+                normalized = database_name.lower()
+                previous = owners.get(normalized)
+                if previous is not None:
+                    raise ValueError(
+                        f"数据库 {database_name} 同时归属于实例 {previous} 和 {instance_name}"
+                    )
+                owners[normalized] = instance_name
+        return self

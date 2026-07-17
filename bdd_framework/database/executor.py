@@ -61,8 +61,19 @@ class QueryExecutor:
         if query.kind != "select":
             raise DatabaseQueryError(f"数据库命名查询不允许执行变更语句：query_id={query_id}")
         database_config = self.registry.config(query.database)
+        permissions = {str(item) for item in database_config.get("permissions", [])}
+        if query.kind not in permissions:
+            raise DatabaseQueryError(
+                f"数据库未授权 {query.kind.upper()}：database={query.database}"
+            )
         dialect = str(database_config.get("dialect", "mysql"))
-        validate_sql_statement(query.sql, expected_kind="select", dialect=dialect)
+        validate_sql_statement(
+            query.sql,
+            expected_kind="select",
+            dialect=dialect,
+            default_database=query.database,
+            allowed_access=database_config.get("access", {}),
+        )
         bound = query.bind_parameters(parameters)
         max_rows = min(
             int(database_config.get("max_rows", 1000)),
@@ -79,17 +90,19 @@ class QueryExecutor:
         if query.kind == "select":
             raise DatabaseQueryError(f"数据库命名变更不能执行 SELECT：mutation_id={mutation_id}")
         database_config = self.registry.config(query.database)
-        if not bool(database_config.get("write_enabled", False)):
-            raise DatabaseQueryError(f"数据库未显式启用写能力：database={query.database}")
-        if not database_config.get("write_url_env"):
-            raise DatabaseQueryError(f"数据库未配置独立写连接：database={query.database}")
+        permissions = {str(item) for item in database_config.get("permissions", [])}
+        if query.kind not in permissions:
+            raise DatabaseQueryError(
+                f"数据库未授权 {query.kind.upper()}：database={query.database}"
+            )
         dialect = str(database_config.get("dialect", "mysql"))
         validate_sql_statement(
             query.sql,
             expected_kind=query.kind,
             dialect=dialect,
             target_table=query.target_table,
-            allowed_tables=database_config.get("allowed_write_tables", []),
+            default_database=query.database,
+            allowed_access=database_config.get("access", {}),
         )
         bound = query.bind_parameters(parameters)
         configured_limit = int(database_config.get("max_affected_rows", 100))

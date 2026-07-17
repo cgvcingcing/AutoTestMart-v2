@@ -235,45 +235,66 @@
       "title": "DataSourceConfig",
       "type": "object"
     },
-    "DatabaseConfig": {
+    "DatabaseAccessConfig": {
       "additionalProperties": false,
       "properties": {
-        "dialect": {
-          "const": "mysql",
-          "default": "mysql",
-          "title": "Dialect",
-          "type": "string"
-        },
-        "url_env": {
-          "minLength": 1,
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "title": "Url Env",
-          "type": "string"
-        },
-        "write_enabled": {
-          "default": false,
-          "title": "Write Enabled",
-          "type": "boolean"
-        },
-        "write_url_env": {
-          "anyOf": [
-            {
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Write Url Env"
-        },
-        "allowed_write_tables": {
+        "tables": {
           "items": {
             "type": "string"
           },
-          "title": "Allowed Write Tables",
+          "minItems": 1,
+          "title": "Tables",
           "type": "array"
+        },
+        "permissions": {
+          "items": {
+            "enum": [
+              "select",
+              "insert",
+              "update",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Permissions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tables",
+        "permissions"
+      ],
+      "title": "DatabaseAccessConfig",
+      "type": "object"
+    },
+    "DatabaseConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "username": {
+          "minLength": 1,
+          "title": "Username",
+          "type": "string"
+        },
+        "password": {
+          "format": "password",
+          "minLength": 1,
+          "title": "Password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "access": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DatabaseAccessConfig"
+          },
+          "minProperties": 1,
+          "title": "Access",
+          "type": "object"
         },
         "max_affected_rows": {
           "default": 100,
@@ -281,26 +302,6 @@
           "minimum": 1,
           "title": "Max Affected Rows",
           "type": "integer"
-        },
-        "write_guard_env": {
-          "anyOf": [
-            {
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Write Guard Env"
-        },
-        "write_guard_allowed_values": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Write Guard Allowed Values",
-          "type": "array"
         },
         "pool_size": {
           "default": 5,
@@ -357,7 +358,10 @@
         }
       },
       "required": [
-        "url_env"
+        "url",
+        "username",
+        "password",
+        "access"
       ],
       "title": "DatabaseConfig",
       "type": "object"

@@ -44,7 +44,8 @@ def validate_sql_statement(
     expected_kind: StatementKind,
     dialect: str = "mysql",
     target_table: str | None = None,
-    allowed_tables: list[str] | tuple[str, ...] | set[str] | None = None,
+    default_database: str | None = None,
+    allowed_access: dict[str, dict[str, object]] | None = None,
 ) -> exp.Expression:
     """Validate one named SQL statement against its declared kind and table boundary."""
     if not isinstance(sql, str) or not sql.strip():
@@ -72,6 +73,13 @@ def validate_sql_statement(
         raise SqlSafetyError("禁止 SELECT INTO/OUTFILE/DUMPFILE")
     if expected_kind == "select":
         _reject_query_locks(statement)
+        if allowed_access is not None:
+            _validate_statement_access(
+                statement,
+                expected_kind=expected_kind,
+                default_database=default_database,
+                allowed_access=allowed_access,
+            )
         return statement
 
     if expected_kind in {"update", "delete"} and statement.args.get("where") is None:
@@ -79,13 +87,17 @@ def validate_sql_statement(
     actual_table = _mutation_target(statement)
     if not target_table:
         raise SqlSafetyError("数据库变更必须声明 target_table")
-    if _normalize_table(actual_table) != _normalize_table(target_table):
+    if _qualified_table(actual_table, default_database) != _qualified_table(target_table, default_database):
         raise SqlSafetyError(
             f"SQL 目标表与声明不一致：声明={target_table}，实际={actual_table}"
         )
-    allowed = {_normalize_table(item) for item in (allowed_tables or [])}
-    if _normalize_table(actual_table) not in allowed:
-        raise SqlSafetyError(f"数据库变更目标表不在白名单：{actual_table}")
+    if allowed_access is not None:
+        _validate_statement_access(
+            statement,
+            expected_kind=expected_kind,
+            default_database=default_database,
+            allowed_access=allowed_access,
+        )
     return statement
 
 
@@ -120,6 +132,76 @@ def _mutation_target(statement: exp.Expression) -> str:
 
 def _normalize_table(value: str) -> str:
     return ".".join(part.strip("`\"").lower() for part in str(value).split(".") if part)
+
+
+def _qualified_table(value: str, default_database: str | None) -> tuple[str, str]:
+    parts = _normalize_table(value).split(".")
+    if len(parts) == 1 and default_database:
+        return _normalize_table(default_database), parts[0]
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    raise SqlSafetyError(f"数据库表名必须是 table 或 database.table：{value}")
+
+
+def _validate_statement_access(
+    statement: exp.Expression,
+    *,
+    expected_kind: StatementKind,
+    default_database: str | None,
+    allowed_access: dict[str, dict[str, object]],
+) -> None:
+    cte_names = {
+        _normalize_table(cte.alias_or_name)
+        for cte in statement.find_all(exp.CTE)
+        if cte.alias_or_name
+    }
+    mutation_target = (
+        _qualified_table(_mutation_target(statement), default_database)
+        if expected_kind != "select"
+        else None
+    )
+    checked: set[tuple[str, str, str]] = set()
+    for table in statement.find_all(exp.Table):
+        if not table.db and not table.catalog and _normalize_table(table.name) in cte_names:
+            continue
+        parts = [part for part in (table.catalog, table.db, table.name) if part]
+        raw_table = ".".join(parts)
+        database_name, table_name = _qualified_table(raw_table, default_database)
+        permission = (
+            expected_kind
+            if mutation_target == (database_name, table_name)
+            else "select"
+        )
+        identity = (database_name, table_name, permission)
+        if identity in checked:
+            continue
+        checked.add(identity)
+        _require_table_permission(
+            database_name,
+            table_name,
+            permission,
+            allowed_access,
+        )
+
+
+def _require_table_permission(
+    database: str,
+    table: str,
+    permission: str,
+    allowed_access: dict[str, dict[str, object]],
+) -> None:
+    normalized_access = {
+        _normalize_table(name): policy for name, policy in allowed_access.items()
+    }
+    policy = normalized_access.get(database)
+    if policy is None:
+        raise SqlSafetyError(f"SQL 访问了未授权数据库：{database}")
+    permissions = {str(item).lower() for item in policy.get("permissions", []) or []}
+    if permission not in permissions:
+        raise SqlSafetyError(f"数据库 {database} 未授权 {permission.upper()}")
+    tables = {_normalize_table(str(item)) for item in policy.get("tables", []) or []}
+    if "*" not in tables and table not in tables:
+        raise SqlSafetyError(f"SQL 访问了未授权表：{database}.{table}")
 
 
 def _reject_query_locks(statement: exp.Expression) -> None:

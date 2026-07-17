@@ -1,12 +1,12 @@
-"""Lazy SQLAlchemy Engine registry backed by environment-only URLs."""
+"""SQLAlchemy Engine registry for direct external instance credentials and database grants."""
 
 from __future__ import annotations
 
-import os
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import Engine, URL
 
 
 class DatabaseConfigurationError(ValueError):
@@ -14,93 +14,118 @@ class DatabaseConfigurationError(ValueError):
 
 
 class EngineRegistry:
-    """Create and reuse pooled Engines without exposing credential URLs."""
+    """Create pooled engines per granted database without exposing credentials."""
 
     def __init__(self, configs: dict[str, dict[str, Any]]):
-        self._configs = {name: dict(value) for name, value in configs.items()}
-        self._engines: dict[tuple[str, str], Engine] = {}
+        self._instances = {name: dict(value) for name, value in configs.items()}
+        self._databases: dict[str, tuple[str, str]] = {}
+        self._engines: dict[str, Engine] = {}
+        for instance_name, instance in self._instances.items():
+            for database_name in dict(instance.get("access", {})):
+                normalized = _normalize_identifier(database_name)
+                if normalized in self._databases:
+                    previous = self._databases[normalized][1]
+                    raise DatabaseConfigurationError(
+                        f"数据库 {database_name} 同时归属于实例 {previous} 和 {instance_name}"
+                    )
+                self._databases[normalized] = (database_name, instance_name)
 
     def config(self, database: str) -> dict[str, Any]:
-        try:
-            return dict(self._configs[database])
-        except KeyError as exc:
-            raise DatabaseConfigurationError(f"未配置数据库：{database}") from exc
+        database_name, instance_name = self._database_owner(database)
+        instance = self._instances[instance_name]
+        grant = dict(instance["access"][database_name])
+        access = {
+            name: {
+                "tables": list(item.get("tables", [])),
+                "permissions": list(item.get("permissions", [])),
+            }
+            for name, item in dict(instance.get("access", {})).items()
+        }
+        return {
+            "database": database_name,
+            "instance": instance_name,
+            "dialect": "mysql",
+            "tables": list(grant.get("tables", [])),
+            "permissions": list(grant.get("permissions", [])),
+            "access": access,
+            "max_affected_rows": int(instance.get("max_affected_rows", 100)),
+            "max_rows": int(instance.get("max_rows", 1000)),
+            "evidence_max_rows": int(instance.get("evidence_max_rows", 20)),
+        }
 
     def get(self, database: str, access: Literal["read", "write"] = "read") -> Engine:
-        key = (database, access)
-        if key not in self._engines:
-            self._engines[key] = self._create(database, access)
-        return self._engines[key]
+        policy = self.config(database)
+        permissions = set(policy["permissions"])
+        if access == "read" and "select" not in permissions:
+            raise DatabaseConfigurationError(f"数据库 {database} 未授权 SELECT")
+        if access == "write" and not permissions.intersection({"insert", "update", "delete"}):
+            raise DatabaseConfigurationError(f"数据库 {database} 未授权数据写入")
+        normalized = _normalize_identifier(database)
+        if normalized not in self._engines:
+            self._engines[normalized] = self._create(database)
+        return self._engines[normalized]
 
     def dispose(self) -> None:
         for engine in self._engines.values():
             engine.dispose()
         self._engines.clear()
 
-    def _create(self, database: str, access: Literal["read", "write"]) -> Engine:
-        config = self.config(database)
-        if access == "write":
-            self._validate_write_boundary(database, config)
-            url_env = str(config["write_url_env"])
-        else:
-            url_env = str(config["url_env"])
-        raw_url = os.environ.get(url_env)
-        if not raw_url:
-            raise DatabaseConfigurationError(
-                f"数据库 {database} 的连接环境变量未设置：{url_env}"
-            )
+    def _create(self, database: str) -> Engine:
+        database_name, instance_name = self._database_owner(database)
+        instance = self._instances[instance_name]
         try:
-            url = make_url(raw_url)
+            raw_url = str(instance["url"])
+            parsed = urlsplit(raw_url.removeprefix("jdbc:"))
+            host = parsed.hostname
+            port = parsed.port or 3306
+            username = str(instance["username"])
+            password = _secret_value(instance["password"])
+            if parsed.scheme != "mysql" or not host or not username or not password:
+                raise ValueError
+            url = URL.create(
+                "mysql+pymysql",
+                username=username,
+                password=password,
+                host=host,
+                port=port,
+                database=database_name,
+                query={"charset": "utf8mb4"},
+            )
         except Exception:
             raise DatabaseConfigurationError(
-                f"数据库 {database} 的连接环境变量不是有效 SQLAlchemy URL：{url_env}"
+                f"数据库实例 {instance_name} 配置无效，请检查 url/username/password"
             ) from None
 
-        expected_dialect = str(config.get("dialect", "mysql"))
-        actual_dialect = url.get_backend_name()
-        if actual_dialect != expected_dialect:
-            raise DatabaseConfigurationError(
-                f"数据库 {database} 的 URL 方言必须为 {expected_dialect}，实际为 {actual_dialect}"
-            )
-        if expected_dialect == "mysql":
-            if url.drivername == "mysql":
-                url = url.set(drivername="mysql+pymysql")
-            elif url.get_driver_name() != "pymysql":
-                raise DatabaseConfigurationError(
-                    f"数据库 {database} 必须使用 PyMySQL 驱动，不允许 {url.get_driver_name()}"
-                )
-
-        connect_args: dict[str, Any] = {}
-        if expected_dialect == "mysql":
-            connect_args.update(
-                connect_timeout=int(config.get("connect_timeout_seconds", 5)),
-                read_timeout=int(config.get("read_timeout_seconds", 15)),
-            )
+        connect_args = {
+            "connect_timeout": int(instance.get("connect_timeout_seconds", 5)),
+            "read_timeout": int(instance.get("read_timeout_seconds", 15)),
+        }
         try:
             return create_engine(
                 url,
-                pool_size=int(config.get("pool_size", 5)),
-                max_overflow=int(config.get("max_overflow", 2)),
-                pool_recycle=int(config.get("pool_recycle_seconds", 1800)),
-                pool_pre_ping=bool(config.get("pool_pre_ping", True)),
+                pool_size=int(instance.get("pool_size", 5)),
+                max_overflow=int(instance.get("max_overflow", 2)),
+                pool_recycle=int(instance.get("pool_recycle_seconds", 1800)),
+                pool_pre_ping=bool(instance.get("pool_pre_ping", True)),
                 connect_args=connect_args,
                 future=True,
             )
         except Exception:
             raise DatabaseConfigurationError(
-                f"数据库 {database} Engine 创建失败，请检查 {url_env} 与驱动配置"
+                f"数据库 {database_name} Engine 创建失败，请检查实例配置与驱动"
             ) from None
 
-    @staticmethod
-    def _validate_write_boundary(database: str, config: dict[str, Any]) -> None:
-        if not bool(config.get("write_enabled", False)):
-            raise DatabaseConfigurationError(f"数据库 {database} 未显式启用写能力")
-        if not config.get("write_url_env"):
-            raise DatabaseConfigurationError(f"数据库 {database} 未配置独立 write_url_env")
-        guard_env = str(config.get("write_guard_env", ""))
-        allowed_values = {str(item) for item in config.get("write_guard_allowed_values", [])}
-        actual_value = os.environ.get(guard_env) if guard_env else None
-        if not guard_env or not allowed_values or actual_value not in allowed_values:
-            raise DatabaseConfigurationError(
-                f"数据库 {database} 写环境保护未通过：请检查 {guard_env or 'write_guard_env'}"
-            )
+    def _database_owner(self, database: str) -> tuple[str, str]:
+        try:
+            return self._databases[_normalize_identifier(database)]
+        except KeyError as exc:
+            raise DatabaseConfigurationError(f"未授权数据库：{database}") from exc
+
+
+def _secret_value(value: Any) -> str:
+    getter = getattr(value, "get_secret_value", None)
+    return str(getter() if callable(getter) else value)
+
+
+def _normalize_identifier(value: str) -> str:
+    return str(value).strip("`\"").lower()
