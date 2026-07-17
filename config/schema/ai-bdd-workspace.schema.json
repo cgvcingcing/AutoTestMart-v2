@@ -806,7 +806,7 @@
       "additionalProperties": false,
       "properties": {
         "verify": {
-          "default": true,
+          "default": false,
           "title": "Verify",
           "type": "boolean"
         },

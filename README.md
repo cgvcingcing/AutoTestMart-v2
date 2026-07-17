@@ -91,13 +91,15 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 
 ## 配置
 
-将通用配置模板复制到仓库外，再按环境修改：
+日常接口测试复制最小配置模板到仓库外，再按环境修改：
 
 ```bash
 cp config/templates/ai-bdd-workspace.yaml /absolute/path/to/workspace/ai-bdd.yaml
-export TEST_TOKEN='replace-me'
-export TEST_TENANT_ID='replace-me'
 ```
+
+最小模板只要求 workspace、输入和真实 `environment.base_url`。统一鉴权 token 可以直接写入仓库外正式配置的 `environment.headers.Authorization`；框架没有内置 `tenant_id`。数据库、外部数据源、代理、自签名 CA、客户端证书或 AI provider 等按需能力见 `config/templates/ai-bdd-workspace-full.yaml`。
+
+当前框架仅面向测试环境，HTTPS 证书校验默认关闭，普通测试人员无需配置 TLS；如需恢复严格证书校验，必须在高级配置中显式设置 `transport.tls.verify: true`，或提供受信任 CA。
 
 配置版本为 `2.0`；完整约束见 `config/schema/ai-bdd-workspace.schema.json`。
 

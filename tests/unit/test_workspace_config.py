@@ -183,3 +183,15 @@ def test_committed_workspace_schema_matches_runtime_model():
     schema_path = REPOSITORY_ROOT / "config/schema/ai-bdd-workspace.schema.json"
 
     assert json.loads(schema_path.read_text(encoding="utf-8")) == WorkspaceConfigModel.model_json_schema()
+
+
+@pytest.mark.parametrize(
+    "template_name",
+    ["ai-bdd-workspace.yaml", "ai-bdd-workspace-full.yaml"],
+)
+def test_committed_workspace_templates_match_runtime_model(template_name):
+    template_path = REPOSITORY_ROOT / "config" / "templates" / template_name
+
+    model = WorkspaceConfigModel.model_validate(yaml.safe_load(template_path.read_text(encoding="utf-8")))
+
+    assert model.transport.tls.verify is False

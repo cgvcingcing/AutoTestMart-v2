@@ -1,7 +1,7 @@
 version: "2.0"
 
-# root 必须位于本仓库之外。框架自动派生 input/generated/runtime/reports；
-# generated/runtime/reports 不存在时会自动创建。
+# 日常接口自动化最小配置。
+# 正式配置必须复制到仓库外；框架从 root 固定派生 input/generated/runtime/reports。
 workspace:
   root: /absolute/path/to/autotestmart-workspace
 
@@ -15,161 +15,16 @@ inputs:
   # Codex 在 G2 人工确认后写入设计态 Gherkin；测试人员无需预先填充。
   bdd_design:
     - bdd-design
-  # 命名 SELECT/变更目录及其 .sql 文件；仅在数据库步骤或数据源运行时使用。
-  database_queries:
-    - database-queries
-
-outputs:
-  clarification: clarification
-  normalized_prd: normalized-prd
-  bdd_design_scaffold: bdd-design-scaffold
-  bindings: bindings
-  executable_features: executable-features
-  cases: cases
-  datasets: datasets
-  quality_reports: quality-coverage
-  allure_results: allure-results
-  allure_report: allure-report
-  orchestration: orchestration
 
 environment:
+  # 必须替换为真实测试环境；允许带固定 API 前缀，不允许 query 或 fragment。
   base_url: https://test.example.com
-  headers:
-    Authorization: Bearer ${TEST_TOKEN}
-  variables:
-    tenant_id: ${TEST_TENANT_ID}
+  headers: {}
+  # 如需统一鉴权，可在仓库外的正式配置中直接填写测试 token：
+  # headers:
+  #   Authorization: Bearer replace-with-test-token
 
-transport:
-  connect_timeout_seconds: 5
-  read_timeout_seconds: 15
-  pool_connections: 10
-  pool_maxsize: 20
-  retry:
-    total: 2
-    backoff_factor: 0.5
-    allowed_methods: [GET, PUT, DELETE, OPTIONS, TRACE]
-    statuses: [429, 502, 503, 504]
-  tls:
-    verify: true
-    # 以下路径启用后均相对于 <workspace.root>/input 解析。
-    # ca_bundle: certificates/ca.pem
-    # client_cert: certificates/client.pem
-    # client_key: certificates/client.key
-  # proxy: http://proxy.example.com:8080
-  trust_env: false
-
-security:
-  redaction:
-    keys:
-      - authorization
-      - proxy-authorization
-      - cookie
-      - set-cookie
-      - x-api-key
-      - api-key
-      - apikey
-      - access-token
-      - access_token
-      - refresh-token
-      - refresh_token
-      - token
-      - password
-      - passwd
-      - secret
-      - client-secret
-      - client_secret
-      - session
-      - sessionid
-      - session_id
-    query_parameters: [access_token, api_key, token]
-    mask: "***REDACTED***"
-    max_text_length: 20000
-    # false 时 Execution 不持久化 response_body；响应 header 始终按相同规则脱敏。
-    include_response_body: true
-    # 脱敏后的 JSON 按 UTF-8 序列化后超过该值时，仅保留字节数与 SHA-256。
-    max_response_body_bytes: 1000000
-
-# OpenAPI 兼容转换只作用于运行时副本，不改写外置原始文档。
-openapi_compatibility:
-  spring_generated: disabled  # enabled / disabled；不得按 description 自动推断
-  java_generator_placeholders: false
-  # 启用 Spring 兼容后，只允许精确列出的 Schema.property 接受 null。
-  nullable_properties: []
-
-matching:
-  candidate_limit: 3
-  minimum_score: 0.18
-  confidence:
-    high: 0.75
-    medium: 0.45
-  weights:
-    text: 1.0
-    keyword: 0.15
-    tag: 0.1
-    operation_id: 0.4
-  dictionaries: []
-
-classification:
-  ui_tags: [ui, frontend, e2e, web, mobile]
-  ui_keywords: [前端, 页面, 展示, 按钮, 卡片, 布局, 文案, ui, 浏览器, 点击, 打开]
-  api_keywords: [接口, 响应, 返回, 状态码, 字段, jsonpath, schema, http, operationid]
-
-ai:
-  # template 只创建可评审脚手架，不声称已经完成语义理解。
-  provider: template
-  timeout_seconds: 60
-  # 使用 LiteLLM 时安装 .[ai]，将 provider 设为 litellm，并配置 model/api_key_env。
-  # model: openai/gpt-4.1-mini
-  # api_key_env: OPENAI_API_KEY
-  # api_base: https://api.example.com/v1
-
-# Codex 多轮编排的受控失败修正次数；首次执行不计入修正次数。
-orchestration:
-  max_failure_iterations: 2
-
-generation:
-  positive_status: null
-  negative_status_by_reason: {}
-
-# Engine 按需创建；连接 URL 只能来自具名环境变量。
-# 读写使用独立凭据，url_env 与 write_url_env 不得同名。仅在受控测试数据准备/清理需要时启用写能力。
-databases:
-  primary:
-    dialect: mysql
-    url_env: AUTOTESTMART_READ_DB_URL
-    write_enabled: false
-    # 启用写能力时，下列字段全部必填，且变更仍仅限命名 SQL。
-    # write_url_env: AUTOTESTMART_WRITE_DB_URL
-    # allowed_write_tables: [autotest_records]
-    # max_affected_rows: 20
-    # write_guard_env: AUTOTESTMART_ENV
-    # write_guard_allowed_values: [test, development]
-    pool_size: 5
-    max_overflow: 2
-    pool_recycle_seconds: 1800
-    pool_pre_ping: true
-    connect_timeout_seconds: 5
-    read_timeout_seconds: 15
-    max_rows: 1000
-    evidence_max_rows: 20
-
-# 数据源路径相对于 <workspace.root>/input 解析；本仓库不保存业务数据。
-data_sources: []
-# 配置结构示意：
-# data_sources:
-#   - name: external_accounts
-#     type: csv
-#     path: data/accounts.csv
-#     encoding: utf-8-sig
-#   - name: test_record_candidates
-#     type: sql_query
-#     query_id: primary.test_record_by_id
-#     parameters:
-#       record_id: ${SEED_RECORD_ID}
-#     table: test_record_candidates
-
-dataset_templates: {}
-
-behavior:
-  clean_before_run: true
-  fail_on_unresolved_binding: true
+# 超时、重试、脱敏、匹配、编排和输出目录均使用框架默认值。
+# 当前框架面向测试环境，HTTPS 默认忽略证书校验，无需测试人员配置 TLS。
+# 数据库、外部数据源、代理、客户端证书或 AI provider 等能力见高级参考模板：
+# config/templates/ai-bdd-workspace-full.yaml

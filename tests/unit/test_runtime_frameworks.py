@@ -203,6 +203,12 @@ def test_requests_transport_uses_retry_pool_proxy_timeout_and_tls_policy():
     assert adapter.max_retries.status_forcelist == (429, 503)
     assert adapter.max_retries.allowed_methods == frozenset({"GET", "POST"})
 
+    default_arguments = _request_arguments(
+        {"method": "get", "url": "https://self-signed.example.test"},
+        {},
+    )
+    assert default_arguments["verify"] is False
+
     arguments = _request_arguments(
         {"method": "post", "url": "https://example.test/items", "json": {"id": "1"}},
         {

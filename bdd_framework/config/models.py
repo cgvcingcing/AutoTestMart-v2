@@ -74,7 +74,7 @@ class RetryConfig(ConfigModel):
 
 
 class TlsConfig(ConfigModel):
-    verify: bool = True
+    verify: bool = False
     ca_bundle: str | None = None
     client_cert: str | None = None
     client_key: str | None = None

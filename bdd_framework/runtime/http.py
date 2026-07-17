@@ -224,7 +224,7 @@ def _request_arguments(request_config: dict[str, Any], transport: dict[str, Any]
         float(transport.get("read_timeout_seconds", 15)),
     )
     tls = transport.get("tls", {}) or {}
-    arguments["verify"] = tls.get("ca_bundle") or bool(tls.get("verify", True))
+    arguments["verify"] = tls.get("ca_bundle") or bool(tls.get("verify", False))
     cert = tls.get("client_cert")
     if cert:
         arguments["cert"] = (cert, tls["client_key"]) if tls.get("client_key") else cert

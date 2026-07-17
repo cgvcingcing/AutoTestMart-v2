@@ -135,7 +135,7 @@ def test_mutation_guard_accepts_declared_insert_update_delete():
 
 
 def test_query_catalog_resolves_external_sql_and_enforces_typed_parameters(tmp_path):
-    input_root = tmp_path / "inputs"
+    input_root = tmp_path / "input"
     query_root = input_root / "database-queries"
     sql_dir = query_root / "primary"
     sql_dir.mkdir(parents=True)
@@ -171,7 +171,7 @@ def test_query_catalog_resolves_external_sql_and_enforces_typed_parameters(tmp_p
 
 
 def test_query_catalog_rejects_placeholder_contract_mismatch(tmp_path):
-    input_root = tmp_path / "inputs"
+    input_root = tmp_path / "input"
     query_root = input_root / "queries"
     query_root.mkdir(parents=True)
     (query_root / "query.sql").write_text("SELECT :actual", encoding="utf-8")
@@ -191,7 +191,7 @@ def test_query_catalog_rejects_placeholder_contract_mismatch(tmp_path):
 
 
 def test_query_catalog_loads_explicit_named_mutation_contract(tmp_path):
-    input_root = tmp_path / "inputs"
+    input_root = tmp_path / "input"
     query_root = input_root / "queries"
     query_root.mkdir(parents=True)
     (query_root / "cleanup.sql").write_text(

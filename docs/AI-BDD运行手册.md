@@ -47,11 +47,26 @@ workspace:
 
 测试人员只需在 `input/requirements` 和 `input/openapi` 放入需求材料、接口文档；Codex 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
 
-复制完整 v2 配置模板：
+复制日常接口测试最小模板：
 
 ```bash
 cp config/templates/ai-bdd-workspace.yaml /external/autotestmart/ai-bdd.yaml
 ```
+
+最小模板之外的字段都有面向当前测试环境的默认值。只有使用数据库、外部数据源、代理、严格证书校验、客户端证书或 AI provider 时，才参考 `config/templates/ai-bdd-workspace-full.yaml` 增加对应模块。
+
+统一鉴权 token 可以直接写在仓库外正式配置中：
+
+```yaml
+environment:
+  base_url: https://test.example.com
+  headers:
+    Authorization: Bearer replace-with-test-token
+```
+
+直接填写的 token 会保存在该 YAML 中，因此文件不得提交到框架仓库，并应限制本机读取权限。`${TEST_TOKEN}` 只是可选的环境变量写法，不是强制要求。`environment.variables` 也没有内置 `tenant_id`；只有 Case/Dataset 模板明确引用某个业务变量时才需要配置。
+
+普通 HTTP/HTTPS 不需要配置 TLS。HTTP 不涉及 TLS；当前框架仅用于测试环境，未声明 `transport.tls` 时 HTTPS 默认使用 `verify=false`，证书链、自签名证书和主机证书问题不会阻断执行。该设置不绕过 HTTP 状态、OpenAPI 或业务断言。需要恢复严格校验时，在高级配置中显式设置 `transport.tls.verify: true`，或由环境管理员提供 CA/客户端证书。
 
 配置中的 `${ENV_NAME}` 在加载时展开；缺失环境变量会立即失败。真实 token、证书和代理配置只能来自外部配置或环境。`environment.base_url` 只允许 http/https 基础地址与可选路径，不得包含 userinfo、query 或 fragment；认证信息必须通过外置 header 注入，动态参数由 Case/Dataset 提供。
 
