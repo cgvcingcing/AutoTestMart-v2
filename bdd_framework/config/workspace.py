@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 from bdd_framework.config.models import WorkspaceConfigModel
 from bdd_framework.infrastructure.paths import PROJECT_ROOT
+from bdd_framework.infrastructure.runs import validate_run_id
+from bdd_framework.infrastructure.files import atomic_write_text
 from bdd_framework.infrastructure.yaml import load_yaml
 
 
@@ -97,17 +99,35 @@ class WorkspaceConfig:
             (self.report_root,),
         )
 
-    def allure_results_dir(self) -> Path:
-        return ensure_within(
+    def allure_results_dir(self, run_id: str | None = None) -> Path:
+        base = ensure_within(
             self._resolve(self.model.outputs.allure_results, self.runtime_root),
             (self.runtime_root,),
         )
+        return ensure_within(base / validate_run_id(run_id), (base,)) if run_id else base
 
-    def allure_report_dir(self) -> Path:
-        return ensure_within(
+    def allure_report_dir(self, run_id: str | None = None) -> Path:
+        base = ensure_within(
             self._resolve(self.model.outputs.allure_report, self.report_root),
             (self.report_root,),
         )
+        return ensure_within(base / validate_run_id(run_id), (base,)) if run_id else base
+
+    def run_evidence_dir(self, run_id: str) -> Path:
+        return ensure_within(
+            self.runtime_root / "runs" / validate_run_id(run_id),
+            (self.runtime_root,),
+        )
+
+    def run_quality_report_dir(self, run_id: str) -> Path:
+        base = self.quality_report_dir()
+        return ensure_within(base / "runs" / validate_run_id(run_id), (base,))
+
+    def latest_run_manifest_path(self) -> Path:
+        return self.quality_report_dir() / "latest-run.yaml"
+
+    def latest_execution_manifest_path(self) -> Path:
+        return self.runtime_root / "latest-execution.yaml"
 
     def orchestration_dir(self) -> Path:
         return self.generated_path("orchestration", "orchestration")
@@ -141,6 +161,9 @@ class WorkspaceConfig:
 
     def redaction(self) -> dict[str, Any]:
         return self.model.security.redaction.model_dump(mode="python")
+
+    def openapi_compatibility(self) -> dict[str, Any]:
+        return self.model.openapi_compatibility.model_dump(mode="python")
 
     def matching(self) -> dict[str, Any]:
         return self.model.matching.model_dump(mode="python")
@@ -201,7 +224,11 @@ def configure_workspace(config_path: str | Path | None = None) -> Path:
     return resolved
 
 
-def load_workspace_config(config_path: str | Path | None = None) -> WorkspaceConfig:
+def load_workspace_config(
+    config_path: str | Path | None = None,
+    *,
+    read_only: bool = False,
+) -> WorkspaceConfig:
     """Load, strictly validate, and resolve the active v2 workspace config."""
     path = Path(config_path).expanduser().resolve() if config_path else _active_config_path()
     _validate_external_path(path, "外置配置")
@@ -210,7 +237,7 @@ def load_workspace_config(config_path: str | Path | None = None) -> WorkspaceCon
     raw = load_yaml(path)
     if not isinstance(raw, dict):
         raise WorkspaceConfigError(f"外置配置必须是对象：{path}")
-    expanded = _expand_env(raw)
+    expanded = _expand_env(raw, allow_missing=read_only)
     try:
         model = WorkspaceConfigModel.model_validate(expanded)
     except ValidationError as exc:
@@ -223,7 +250,8 @@ def load_workspace_config(config_path: str | Path | None = None) -> WorkspaceCon
     config = WorkspaceConfig(path, model)
     _validate_root_isolation(config)
     _validate_external_roots(config)
-    config.ensure_managed_roots()
+    if not read_only:
+        config.ensure_managed_roots()
     return config
 
 
@@ -261,10 +289,9 @@ def ensure_within(path: Path, roots: tuple[Path, ...] | list[Path]) -> Path:
 
 def export_config_schema(path: Path) -> Path:
     """Write the public configuration schema generated from the runtime model."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    atomic_write_text(
+        path,
         json.dumps(WorkspaceConfigModel.model_json_schema(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
     )
     return path
 
@@ -321,11 +348,11 @@ def _validate_external_path(path: Path, label: str) -> None:
         raise WorkspaceConfigError(f"{label}必须位于仓库外：{path}")
 
 
-def _expand_env(value: Any) -> Any:
+def _expand_env(value: Any, *, allow_missing: bool = False) -> Any:
     if isinstance(value, dict):
-        return {key: _expand_env(item) for key, item in value.items()}
+        return {key: _expand_env(item, allow_missing=allow_missing) for key, item in value.items()}
     if isinstance(value, list):
-        return [_expand_env(item) for item in value]
+        return [_expand_env(item, allow_missing=allow_missing) for item in value]
     if not isinstance(value, str):
         return value
 
@@ -340,6 +367,6 @@ def _expand_env(value: Any) -> Any:
         return result
 
     expanded = _ENV_PATTERN.sub(replace, value)
-    if missing:
+    if missing and not allow_missing:
         raise WorkspaceConfigError(f"配置引用了未设置的环境变量：{', '.join(sorted(set(missing)))}")
     return expanded

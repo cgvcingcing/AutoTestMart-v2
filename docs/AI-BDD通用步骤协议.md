@@ -36,7 +36,7 @@ gherkin-official 负责解析 Feature、Rule、Background、Scenario、Scenario 
 | `blocked` | 缺 ID、接口、数据或规则 | 否 |
 | `not_applicable` | 当前 API 层不适用 | 否 |
 
-`confirmed` 必须包含 reviewer、ISO 时间和 notes。设计步骤、标签、Examples 或候选 operation 变化后，fingerprint 变化，旧确认必须失效。
+`confirmed` 必须包含 reviewer、ISO 时间、notes 和匹配当前可执行内容的 `reviewed_fingerprint`。该指纹只能由 `binding approve` 在人工核对后生成；operation、assertion、effect、database mutation、Examples 或其他受评审内容变化后，旧确认立即无效。
 
 ## 4. 完整 operation identity
 
@@ -80,15 +80,19 @@ bindings:
             expected: 200
           - type: schema
         extracts: []
+        effect:
+          classification: read_only
+          reason: GET operation
     examples: []
     review:
       confirmed_by: reviewer
       confirmed_at: 2026-07-13T00:00:00Z
       notes: 已核对接口、数据与断言
+      reviewed_fingerprint: <binding approve 生成的 64 位 SHA-256>
     unresolved: []
 ```
 
-`sequence` 在场景内唯一。编译时逐项核对 operation identity、Case identity、Dataset identity 和 Dataset 所属 Case。
+`sequence` 在场景内唯一。编译时逐项核对 operation identity、Case identity、Dataset identity、Dataset 所属 Case 和 reviewed_fingerprint。设计态 Outline 会编译为带稳定 `@ATM-EXAMPLE-NNN` tag 的独立可执行 Scenario，Execution 直接记录 `scenario_instance_id`，不从 case/dataset 反推 example。
 
 ## 6. Case 与 Dataset
 
@@ -155,6 +159,7 @@ Case 不保存响应 Schema。schema 断言在运行时根据 Case 的 operation
 
 ```yaml
 schema_version: "2.0"
+run_id: run-20300101T000000Z-a1b2c3d4
 execution_id: generated-uuid
 scenario_id: SCN-PRODUCT-001
 operation_sequence: 1
@@ -166,6 +171,10 @@ operation:
 case_id: api.get_product
 dataset_id: api.get_product.positive
 scenario_status: passed
+request: {}
+response_body: {}
+response_headers: {}
+response_media_type: application/json
 ```
 
 报告关联键是：
@@ -175,6 +184,18 @@ scenario_id + operation_sequence + complete operation identity + case_id + datas
 ```
 
 请求构造失败仍记录 Execution，`error_stage=request_prepare`；敏感 header、Cookie、query、body 和异常文本在持久化前脱敏。
+
+`run_id` 隔离不同正式执行。`response_body` 是受策略控制的可选证据：`include_response_body=false` 时字段不持久化；超过大小上限或为二进制时只保存元数据和 SHA-256。响应 header 与响应 body 使用同一递归脱敏边界。正式 run 的 Execution、质量报告和 Allure 证据在 manifest 中登记为 `cleanup: false`，普通 `clean` 不删除；由项目的数据保留制度在归档、审计期结束后显式处置。
+
+报告同时保留三种身份：
+
+```text
+Scenario ID               设计覆盖身份
+Scenario Instance ID      Scenario ID + Outline example identity
+Execution ID              单次 operation 调用身份
+```
+
+Scenario Instance 最终状态互斥：`failed/broken` 优先于 `skipped`；全部 operation 通过才为 `passed`；通过与未执行混合标为 `incomplete`。
 
 ## 9. 正式门禁
 

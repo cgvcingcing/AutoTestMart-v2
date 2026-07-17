@@ -30,6 +30,8 @@
 
 - Workspace 和 Binding 均只接受 2.0，不提供旧版本迁移或隐式推断。
 - OpenAPI 生成器只生成 Case/Dataset；可执行 Feature 只能由人工确认的 Binding 编译生成。
+- `binding approve` 对 operations、effect、assertions、数据库动作和 examples 生成 reviewed_fingerprint；确认后任何语义修改都会阻断加载。
+- Jinja 表达式使用 NativeEnvironment 保留原生类型；正式 Behave 子进程只使用当前已安装包，不注入仓库 PYTHONPATH。
 
 ## 打包约束
 

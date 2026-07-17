@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 from typing import Any, Iterable
 
 from bdd_framework import __version__
@@ -45,6 +46,7 @@ def generate_bindings(
         return results
 
     parsed = [(feature_path, relative, parse_feature_file(feature_path)) for feature_path, relative in feature_records]
+    _validate_design_protocol(parsed)
     _validate_global_scenario_ids(parsed)
 
     for feature_path, relative, scenarios in parsed:
@@ -196,6 +198,21 @@ def _validate_global_scenario_ids(parsed: list[tuple[Path, Path, list[ScenarioSu
     if duplicates:
         details = [f"{key}: {', '.join(values)}" for key, values in sorted(duplicates.items())]
         raise ValueError("Scenario ID 必须在全部设计输入中唯一：\n- " + "\n- ".join(details))
+
+
+def _validate_design_protocol(parsed: list[tuple[Path, Path, list[ScenarioSummary]]]) -> None:
+    issues: list[str] = []
+    pattern = re.compile(r"^@SCN-[A-Za-z0-9_.-]+$", re.IGNORECASE)
+    for feature_path, _, scenarios in parsed:
+        for scenario in scenarios:
+            ids = [tag for tag in scenario.tags if pattern.fullmatch(tag)]
+            location = f"{feature_path}:{scenario.scenario_name}"
+            if len(ids) != 1:
+                issues.append(f"{location} 必须且只能包含一个 @SCN-* tag，当前 {ids}")
+            if not scenario.requirement_ids:
+                issues.append(f"{location} 必须至少包含一个 @REQ-* tag")
+    if issues:
+        raise ValueError("设计态 Gherkin 协议校验失败：\n- " + "\n- ".join(issues))
 
 
 def _binding_fingerprint(binding: dict[str, Any]) -> str:

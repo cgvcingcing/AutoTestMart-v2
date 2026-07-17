@@ -42,6 +42,7 @@ def workspace_factory(tmp_path: Path, monkeypatch) -> Callable[..., dict[str, Pa
         outputs: dict[str, str] | None = None,
         environment: dict[str, Any] | None = None,
         behavior: dict[str, Any] | None = None,
+        openapi_compatibility: dict[str, Any] | None = None,
     ) -> dict[str, Path]:
         workspace = tmp_path / "external-workspace"
         roots = {
@@ -86,6 +87,11 @@ def workspace_factory(tmp_path: Path, monkeypatch) -> Callable[..., dict[str, Pa
                     "environment": environment or {"base_url": "http://127.0.0.1:9", "headers": {}},
                     "behavior": behavior
                     or {"clean_before_run": True, "fail_on_unresolved_binding": True},
+                    **(
+                        {"openapi_compatibility": openapi_compatibility}
+                        if openapi_compatibility is not None
+                        else {}
+                    ),
                 },
                 allow_unicode=True,
                 sort_keys=False,

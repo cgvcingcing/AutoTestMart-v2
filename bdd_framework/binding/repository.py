@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import datetime, timezone
 
 from bdd_framework.binding.validation import validate_binding_document
-from bdd_framework.domain import BindingDocument, ScenarioBinding
-from bdd_framework.infrastructure.yaml import load_yaml
+from bdd_framework.domain import (
+    BindingDocument,
+    ScenarioBinding,
+    seal_binding_payload,
+)
+from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
 
 
 def load_binding_documents(binding_dir: Path) -> list[tuple[Path, BindingDocument]]:
@@ -41,3 +46,36 @@ def load_existing_bindings(path: Path) -> dict[str, ScenarioBinding]:
         for item in document.bindings
         if item.scenario.scenario_id
     }
+
+
+def approve_binding(
+    binding_dir: Path,
+    scenario_id: str,
+    *,
+    reviewer: str,
+    note: str,
+) -> tuple[Path, ScenarioBinding]:
+    """Atomically seal one reviewed Binding with its current executable content."""
+    matches = [
+        (path, document, binding)
+        for path, document in load_binding_documents(binding_dir)
+        for binding in document.bindings
+        if binding.scenario.scenario_id == scenario_id
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"必须且只能找到一个 Scenario Binding：{scenario_id}，当前 {len(matches)} 个")
+    path, document, binding = matches[0]
+    if not binding.operations:
+        raise ValueError(f"{scenario_id} 尚未填写 operations，不能确认")
+    if binding.unresolved:
+        raise ValueError(f"{scenario_id} 仍有未解决项：{binding.unresolved}")
+    sealed = seal_binding_payload(
+        binding.model_dump(mode="json", exclude_none=True),
+        reviewer=reviewer,
+        confirmed_at=datetime.now(timezone.utc),
+        notes=note,
+    )
+    index = document.bindings.index(binding)
+    document.bindings[index] = ScenarioBinding.model_validate(sealed)
+    dump_yaml(path, document.model_dump(mode="json", exclude_none=True))
+    return path, document.bindings[index]

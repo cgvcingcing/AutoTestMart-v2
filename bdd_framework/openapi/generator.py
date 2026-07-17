@@ -107,7 +107,7 @@ def _generate_case(operation: OpenApiOperation, operation_key: str) -> dict[str,
             }
         else:
             request["data"] = body_template
-        if operation.request_media_type:
+        if operation.request_media_type and media_type != "multipart/form-data":
             request.setdefault("headers", {})["Content-Type"] = operation.request_media_type
 
     return {
@@ -116,6 +116,8 @@ def _generate_case(operation: OpenApiOperation, operation_key: str) -> dict[str,
         "openapi": operation.identity.model_dump(mode="python"),
         "request": request,
         "unresolved_fields": [],
+        "evidence_required_fields": [],
+        "evidence": [],
     }
 
 
@@ -210,6 +212,8 @@ def _dataset_asset(
         "coverage": coverage,
         "expected_status_code": expected_status_code,
         "unresolved_fields": sorted(set(unresolved)),
+        "evidence_required_fields": sorted(set(unresolved)),
+        "evidence": [],
         "values": values,
         "metadata": metadata,
     }

@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
+from click.testing import CliRunner
 
 from bdd_framework.application.pipeline import PipelineResult
+from bdd_framework.application.pipeline import run_pipeline as run_application_pipeline
+from bdd_framework.binding.repository import approve_binding
+from bdd_framework.domain import ArtifactNames, LatestRunManifest
+from bdd_framework.cli import main
 from bdd_framework.config.workspace import WorkspaceConfigError, load_workspace_config
 from bdd_framework.orchestration.models import GateStatus
 from bdd_framework.orchestration.service import (
     approve_gate,
     initialize_orchestration,
     load_orchestration_state,
+    refresh_orchestration_state,
     prepare_execution_assets,
     record_failure_analysis,
     run_gated_pipeline,
@@ -48,7 +55,6 @@ def _confirm_generated_binding(workspace) -> None:
     document = yaml.safe_load(binding_path.read_text(encoding="utf-8"))
     binding = document["bindings"][0]
     candidate = binding["operation_candidates"][0]
-    binding["binding_status"] = "confirmed"
     binding["operations"] = [
         {
             "sequence": 1,
@@ -60,15 +66,16 @@ def _confirm_generated_binding(workspace) -> None:
             "dataset_id": candidate["suggested_dataset_id"],
         }
     ]
-    binding["review"] = {
-        "confirmed_by": "tester",
-        "confirmed_at": "2026-07-14T00:00:00Z",
-        "notes": "已核对场景与 OpenAPI operation。",
-    }
     binding["unresolved"] = []
     binding_path.write_text(
         yaml.safe_dump(document, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
+    )
+    approve_binding(
+        workspace.binding_dir(),
+        binding["scenario"]["scenario_id"],
+        reviewer="tester",
+        note="已核对场景与 OpenAPI operation。",
     )
 
 
@@ -78,7 +85,7 @@ def _approve_through_data(workspace):
     approve_gate(workspace, "G2", reviewer="tester", note="设计态 Gherkin 与覆盖矩阵已确认")
     prepare_execution_assets(workspace)
     _confirm_generated_binding(workspace)
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
     assert state.gates["G3"].status == GateStatus.PASSED
     return approve_gate(workspace, "G4", reviewer="tester", note="数据来自 OpenAPI 显式响应和需求证据")
 
@@ -100,6 +107,101 @@ def test_orchestration_requires_human_approvals_and_locks_expectations(workspace
     assert state.gates["G7"].status == GateStatus.PASSED
 
 
+def test_g6_requires_approval_for_mutating_http_operation(workspace_factory):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    openapi_path = next(roots["openapi"].glob("*.yaml"))
+    openapi_path.write_text(
+        openapi_path.read_text(encoding="utf-8").replace("    get:\n", "    post:\n"),
+        encoding="utf-8",
+    )
+
+    state = _approve_through_data(workspace)
+
+    assert state.gates["G6"].status == GateStatus.PENDING
+    state = approve_gate(workspace, "G6", reviewer="tester", note="允许调用写接口")
+    assert state.gates["G6"].status == GateStatus.APPROVED
+
+
+def test_g4_requires_structured_evidence_for_resolved_fields(workspace_factory):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    initialize_orchestration(workspace)
+    approve_gate(workspace, "G1", reviewer="tester", note="需求已确认")
+    approve_gate(workspace, "G2", reviewer="tester", note="设计已确认")
+    prepare_execution_assets(workspace)
+    _confirm_generated_binding(workspace)
+    dataset_path = next(workspace.dataset_dir().rglob("*.yaml"))
+    document = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
+    dataset = next(iter(document["datasets"].values()))
+    dataset["unresolved_fields"] = []
+    dataset["evidence_required_fields"] = ["values.tenantId"]
+    dataset["evidence"] = []
+    dataset_path.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    refresh_orchestration_state(workspace)
+
+    with pytest.raises(WorkspaceConfigError, match="缺少字段证据"):
+        approve_gate(workspace, "G4", reviewer="tester", note="缺少证据")
+
+    dataset["evidence"] = [{
+        "field": "values.tenantId",
+        "source_type": "user_confirmation",
+        "source_ref": "review-20260717",
+        "note": "测试人员确认",
+    }]
+    dataset_path.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    state = approve_gate(workspace, "G4", reviewer="tester", note="证据已补齐")
+    assert state.gates["G4"].status == GateStatus.APPROVED
+
+
+def test_g4_data_readiness_expands_outline_dataset_placeholders(workspace_factory):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    initialize_orchestration(workspace)
+    approve_gate(workspace, "G1", reviewer="tester", note="需求已确认")
+    approve_gate(workspace, "G2", reviewer="tester", note="设计已确认")
+    prepare_execution_assets(workspace)
+
+    binding_path = next(workspace.binding_dir().rglob("*.bindings.yaml"))
+    document = yaml.safe_load(binding_path.read_text(encoding="utf-8"))
+    binding = document["bindings"][0]
+    candidate = binding["operation_candidates"][0]
+    base_dataset_id = candidate["suggested_dataset_id"]
+    binding["operations"] = [
+        {
+            "sequence": 1,
+            "source_id": candidate["source_id"],
+            "operation_id": candidate["operation_id"],
+            "method": candidate["method"],
+            "path": candidate["path"],
+            "case_id": candidate["suggested_case_id"],
+            "dataset_id": base_dataset_id + ".<datasetKey>",
+        }
+    ]
+    binding["examples"] = [{"datasetKey": "r01"}, {"datasetKey": "r02"}]
+    binding["unresolved"] = []
+    binding_path.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    approve_binding(
+        workspace.binding_dir(),
+        binding["scenario"]["scenario_id"],
+        reviewer="tester",
+        note="已核对 Outline Dataset 展开规则。",
+    )
+
+    dataset_path = next(workspace.dataset_dir().rglob("*.yaml"))
+    dataset_document = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
+    base_dataset = dataset_document["datasets"][base_dataset_id]
+    dataset_document["datasets"][base_dataset_id + ".r01"] = dict(base_dataset)
+    dataset_document["datasets"][base_dataset_id + ".r02"] = dict(base_dataset)
+    dataset_path.write_text(
+        yaml.safe_dump(dataset_document, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    state = refresh_orchestration_state(workspace)
+    assert state.gates["G3"].status == GateStatus.PASSED
+    state = approve_gate(workspace, "G4", reviewer="tester", note="Outline 数据已逐行确认")
+
+    assert state.gates["G4"].status == GateStatus.APPROVED
+
+
 def test_expectation_change_invalidates_data_and_expectation_gates(workspace_factory):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
@@ -109,7 +211,7 @@ def test_expectation_change_invalidates_data_and_expectation_gates(workspace_fac
     dataset["expected_status_code"] = 201
     dataset_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
 
     assert state.gates["G4"].status == GateStatus.PENDING
     assert state.gates["G7"].status == GateStatus.PENDING
@@ -125,12 +227,83 @@ def test_openapi_change_invalidates_prepared_binding_and_downstream_approvals(wo
         encoding="utf-8",
     )
 
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
 
     assert state.gates["G3"].status == GateStatus.PENDING
     assert "重新生成并评审 Binding" in state.gates["G3"].summary
     assert state.gates["G4"].status == GateStatus.PENDING
     assert state.gates["G7"].status == GateStatus.PENDING
+
+
+def test_reapproving_binding_invalidates_downstream_human_gates(workspace_factory):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    openapi_path = next(roots["openapi"].glob("*.yaml"))
+    openapi_path.write_text(
+        openapi_path.read_text(encoding="utf-8").replace("    get:\n", "    post:\n"),
+        encoding="utf-8",
+    )
+    _approve_through_data(workspace)
+    state = approve_gate(workspace, "G6", reviewer="tester", note="允许调用写接口")
+    assert state.gates["G4"].status == GateStatus.APPROVED
+    assert state.gates["G6"].status == GateStatus.APPROVED
+
+    state_path = workspace.orchestration_dir() / "state.yaml"
+    state_document = yaml.safe_load(state_path.read_text(encoding="utf-8"))
+    state_document["gates"]["G9"]["status"] = "passed"
+    state_path.write_text(
+        yaml.safe_dump(state_document, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    approve_binding(
+        workspace.binding_dir(),
+        "SCN-PING-001",
+        reviewer="second-reviewer",
+        note="重新核对受评审内容。",
+    )
+
+    state = refresh_orchestration_state(workspace)
+
+    assert state.gates["G4"].status == GateStatus.PENDING
+    assert state.gates["G6"].status == GateStatus.PENDING
+    assert state.gates["G9"].status == GateStatus.PENDING
+    assert state.history[-1].event == "binding_review_invalidated"
+
+
+def test_status_load_is_read_only_and_does_not_require_secret_expansion(
+    workspace_factory,
+    monkeypatch,
+):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    initialized = initialize_orchestration(workspace)
+    path = workspace.orchestration_dir() / "state.yaml"
+    before = path.read_bytes()
+
+    config_document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    config_document["environment"]["headers"] = {"Authorization": "Bearer ${MISSING_STATUS_TOKEN}"}
+    roots["config"].write_text(
+        yaml.safe_dump(config_document, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MISSING_STATUS_TOKEN", raising=False)
+    read_only_workspace = load_workspace_config(read_only=True)
+
+    loaded = load_orchestration_state(read_only_workspace)
+
+    assert loaded.session_id == initialized.session_id
+    assert path.read_bytes() == before
+
+
+def test_cli_status_before_init_returns_controlled_error(workspace_factory):
+    roots = workspace_factory()
+
+    result = CliRunner().invoke(
+        main,
+        ["--config", str(roots["config"]), "ai", "status", "--json-output"],
+    )
+
+    assert result.exit_code == 1
+    assert "请先执行 ai init" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_gated_pipeline_records_failure_and_requires_analysis_before_retry(workspace_factory, monkeypatch):
@@ -186,18 +359,171 @@ def test_gated_pipeline_allows_two_controlled_corrections_after_initial_failure(
         record_failure_analysis(workspace, cause="再次失败", action="不应允许第 3 轮修正")
 
 
-def test_gated_pipeline_marks_report_gate_after_success(workspace_factory, monkeypatch):
+def test_g9_blocks_empty_execution_and_non_isolated_report(workspace_factory, monkeypatch):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
     report = workspace.quality_report_dir() / "summary.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text("ok\n", encoding="utf-8")
+    summary = workspace.runtime_root / "runs" / "run-test" / "behave_execution_summary.yaml"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(
+        yaml.safe_dump({"run_id": "run-test", "executions": []}),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         "bdd_framework.orchestration.service.run_pipeline",
-        lambda **kwargs: PipelineResult((Path("feature.feature"),), (report,), 0, None),
+        lambda **kwargs: PipelineResult(
+            (Path("feature.feature"),),
+            (report,),
+            0,
+            None,
+            "run-test",
+            summary,
+        ),
     )
 
     state, _ = run_gated_pipeline(workspace)
 
     assert state.gates["G5"].status == GateStatus.PASSED
+    assert state.gates["G9"].status == GateStatus.BLOCKED
+    assert "契约无效" in state.gates["G9"].summary or "没有任何" in state.gates["G9"].summary
+
+
+def test_g9_blocks_unredacted_execution_evidence(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    report = workspace.run_quality_report_dir("run-sensitive") / "summary.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("generated\n", encoding="utf-8")
+    summary = workspace.run_evidence_dir("run-sensitive") / "behave_execution_summary.yaml"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    binding = yaml.safe_load(next(workspace.binding_dir().rglob("*.bindings.yaml")).read_text(encoding="utf-8"))["bindings"][0]
+    operation = binding["operations"][0]
+    summary.write_text(
+        yaml.safe_dump({
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
+            "run_id": "run-sensitive",
+            "executions": [{
+                "run_id": "run-sensitive",
+                "execution_id": "execution-sensitive",
+                "scenario_id": "SCN-PING-001",
+                "scenario_instance_id": "SCN-PING-001",
+                "operation_sequence": 1,
+                "operation": {
+                    key: operation[key]
+                    for key in ("source_id", "operation_id", "method", "path")
+                },
+                "case_id": operation["case_id"],
+                "dataset_id": operation["dataset_id"],
+                "scenario_status": "passed",
+                "request": {"exceptionFileToken": "unsafe"},
+            }],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "bdd_framework.orchestration.service.run_pipeline",
+        lambda **kwargs: PipelineResult(
+            (),
+            (report,),
+            0,
+            None,
+            "run-sensitive",
+            summary,
+        ),
+    )
+
+    state, _ = run_gated_pipeline(workspace)
+
+    assert state.gates["G9"].status == GateStatus.BLOCKED
+    assert state.gates["G9"].summary == "执行证据包含未脱敏敏感值"
+
+
+def test_g9_passes_only_for_complete_run_isolated_evidence(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    binding = yaml.safe_load(next(workspace.binding_dir().rglob("*.bindings.yaml")).read_text(encoding="utf-8"))["bindings"][0]
+    operation = binding["operations"][0]
+    run_id = "run-complete"
+    summary = workspace.run_evidence_dir(run_id) / ArtifactNames.EXECUTION_SUMMARY
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(yaml.safe_dump({
+        "schema_version": "2.0",
+        "framework_version": "2.0.0",
+        "run_id": run_id,
+        "executions": [{
+            "run_id": run_id,
+            "execution_id": "execution-complete",
+            "scenario_id": "SCN-PING-001",
+            "scenario_instance_id": "SCN-PING-001",
+            "operation_sequence": 1,
+            "operation": {key: operation[key] for key in ("source_id", "operation_id", "method", "path")},
+            "case_id": operation["case_id"],
+            "dataset_id": operation["dataset_id"],
+            "scenario_status": "passed",
+        }],
+    }), encoding="utf-8")
+    report_dir = workspace.run_quality_report_dir(run_id)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    names = (
+        ArtifactNames.CANDIDATE_MATRIX,
+        ArtifactNames.TRACE_MATRIX,
+        ArtifactNames.COVERAGE_SUMMARY,
+        ArtifactNames.HUMAN_REPORT,
+        ArtifactNames.FAILED_CASES,
+        ArtifactNames.UNIFIED_REPORT,
+    )
+    reports = tuple(report_dir / name for name in names)
+    for report in reports:
+        report.write_text("complete\n", encoding="utf-8")
+    workspace.latest_run_manifest_path().write_text(yaml.safe_dump(
+        LatestRunManifest(
+            run_id=run_id,
+            execution_summary=str(summary),
+            report_dir=str(report_dir),
+            reports=[str(path) for path in reports],
+        ).model_dump(mode="json")
+    ), encoding="utf-8")
+    monkeypatch.setattr(
+        "bdd_framework.orchestration.service.run_pipeline",
+        lambda **kwargs: PipelineResult((), reports, 0, None, run_id, summary),
+    )
+
+    state, _ = run_gated_pipeline(workspace)
+
     assert state.gates["G9"].status == GateStatus.PASSED
+
+
+def test_pipeline_reuses_reviewed_bindings_without_regeneration(workspace_factory, monkeypatch):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    prepared_binding = workspace.binding_dir() / "reviewed.bindings.yaml"
+    prepared_binding.parent.mkdir(parents=True, exist_ok=True)
+    prepared_binding.write_text("reviewed: true\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "bdd_framework.application.pipeline.generate_from_openapi",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("cases must not be regenerated")),
+    )
+    monkeypatch.setattr(
+        "bdd_framework.application.pipeline.generate_bindings",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("bindings must not be regenerated")),
+    )
+    monkeypatch.setattr(
+        "bdd_framework.application.pipeline.compile_bindings",
+        lambda *args, **kwargs: SimpleNamespace(feature_paths=[]),
+    )
+    monkeypatch.setattr(
+        "bdd_framework.application.pipeline.run_behave",
+        lambda **kwargs: SimpleNamespace(exit_code=0),
+    )
+    monkeypatch.setattr(
+        "bdd_framework.application.pipeline.generate_quality_reports",
+        lambda *args, **kwargs: [],
+    )
+
+    result = run_application_pipeline(clean=False, workspace=workspace, generate_assets=False)
+
+    assert result.behave_exit_code == 0
+    assert prepared_binding.read_text(encoding="utf-8") == "reviewed: true\n"

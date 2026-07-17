@@ -58,4 +58,5 @@ class OrchestrationState(StrictModel):
     max_failure_iterations: int = 2
     retry_analysis_required: bool = False
     last_exit_code: int | None = None
+    last_run_id: str = ""
     history: list[HistoryEvent] = Field(default_factory=list)

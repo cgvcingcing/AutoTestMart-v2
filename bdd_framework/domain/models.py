@@ -175,6 +175,11 @@ class DatabaseMutationSpec(StrictModel):
     assertion: DatabaseMutationResultAssertion
 
 
+class OperationEffect(StrictModel):
+    classification: Literal["read_only", "mutating", "unknown"]
+    reason: str = ""
+
+
 class BoundOperation(StrictModel):
     sequence: PositiveInt
     source_id: str = Field(min_length=1)
@@ -187,6 +192,7 @@ class BoundOperation(StrictModel):
     extracts: list[ExtractSpec] = Field(default_factory=list)
     database_mutations: list[DatabaseMutationSpec] = Field(default_factory=list)
     database_assertions: list[DatabaseAssertionSpec] = Field(default_factory=list)
+    effect: OperationEffect | None = None
 
     @field_validator("method")
     @classmethod
@@ -197,6 +203,22 @@ class BoundOperation(StrictModel):
     @classmethod
     def normalize_path(cls, value: str) -> str:
         return normalize_api_path(value)
+
+    @model_validator(mode="after")
+    def default_operation_effect(self) -> "BoundOperation":
+        if self.effect is None:
+            classification = (
+                "read_only"
+                if self.method in {"GET", "HEAD", "OPTIONS"} and not self.database_mutations
+                else "unknown"
+            )
+            self.effect = OperationEffect(
+                classification=classification,
+                reason="HTTP method default classification",
+            )
+        if self.database_mutations and self.effect.classification == "read_only":
+            raise ValueError("包含 database_mutations 的 operation 不得标记为 read_only")
+        return self
 
     @property
     def identity(self) -> OpenApiOperationIdentity:
@@ -209,7 +231,7 @@ class BoundOperation(StrictModel):
 
 
 class RequirementRef(StrictModel):
-    requirement_ids: list[str] = Field(default_factory=list)
+    requirement_ids: list[str] = Field(default_factory=list, min_length=1)
 
 
 class ScenarioRef(StrictModel):
@@ -248,6 +270,7 @@ class BindingReview(StrictModel):
     confirmed_by: str = ""
     confirmed_at: datetime | None = None
     notes: str = ""
+    reviewed_fingerprint: str = Field(default="", pattern=r"^[0-9a-f]{64}$|^$")
 
     @field_validator("confirmed_at", mode="before")
     @classmethod
@@ -277,6 +300,8 @@ class ScenarioBinding(StrictModel):
 
     @model_validator(mode="after")
     def validate_review_and_sequence(self) -> "ScenarioBinding":
+        if not self.requirement.requirement_ids:
+            raise ValueError("Binding 必须包含至少一个 Requirement ID")
         sequences = [item.sequence for item in self.operations]
         if len(sequences) != len(set(sequences)):
             raise ValueError("operations.sequence 必须在 Scenario 内唯一")
@@ -287,6 +312,10 @@ class ScenarioBinding(StrictModel):
                 raise ValueError("confirmed Binding 必须包含 operations")
             if not self.review.confirmed_by or not self.review.confirmed_at or not self.review.notes:
                 raise ValueError("confirmed Binding 必须填写 confirmed_by、confirmed_at 和 notes")
+            if not self.review.reviewed_fingerprint:
+                raise ValueError("confirmed Binding 必须包含 reviewed_fingerprint")
+            if self.review.reviewed_fingerprint != reviewed_binding_fingerprint(self):
+                raise ValueError("confirmed Binding 内容与 reviewed_fingerprint 不一致，必须重新人工评审")
         return self
 
 
@@ -313,6 +342,8 @@ class ApiCase(StrictModel):
     openapi: OpenApiOperationIdentity
     request: dict[str, Any]
     unresolved_fields: list[str] = Field(default_factory=list)
+    evidence_required_fields: list[str] = Field(default_factory=list)
+    evidence: list["FieldEvidence"] = Field(default_factory=list)
 
 
 class Dataset(StrictModel):
@@ -326,16 +357,28 @@ class Dataset(StrictModel):
     coverage: str = ""
     expected_status_code: int | None = None
     unresolved_fields: list[str] = Field(default_factory=list)
+    evidence_required_fields: list[str] = Field(default_factory=list)
+    evidence: list["FieldEvidence"] = Field(default_factory=list)
     values: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class FieldEvidence(StrictModel):
+    field: str = Field(min_length=1)
+    source_type: Literal["requirement", "openapi", "user_confirmation", "named_query"]
+    source_ref: str = Field(min_length=1)
+    note: str = ""
 
 
 class ExecutionRecord(StrictModel):
     """One concrete case/dataset operation execution."""
 
     schema_version: str = ASSET_SCHEMA_VERSION
+    run_id: str = ""
     execution_id: str = Field(default_factory=lambda: str(uuid4()))
     scenario_id: str = Field(min_length=1)
+    scenario_instance_id: str = Field(min_length=1)
+    example_index: PositiveInt | None = None
     operation_sequence: PositiveInt
     operation: OpenApiOperationIdentity
     case_id: str = Field(min_length=1)
@@ -345,6 +388,7 @@ class ExecutionRecord(StrictModel):
     failed_step: str = ""
     failure_message: str = ""
     request: dict[str, Any] = Field(default_factory=dict)
+    response_body: Any = None
     response_headers: dict[str, str] = Field(default_factory=dict)
     response_media_type: str = ""
     source: str = "http"
@@ -356,12 +400,35 @@ class ExecutionRecord(StrictModel):
     @property
     def trace_key(self) -> tuple[str, int, str, str, str | None]:
         return (
-            self.scenario_id,
+            self.scenario_instance_id,
             self.operation_sequence,
             self.operation.key,
             self.case_id,
             self.dataset_id,
         )
+
+
+class ExecutionSummary(StrictModel):
+    """Validated run-isolated evidence emitted by Behave hooks."""
+
+    schema_version: Literal["2.0"] = ASSET_SCHEMA_VERSION
+    framework_version: str = ""
+    run_id: str = Field(min_length=1)
+    executions: list[ExecutionRecord] = Field(default_factory=list)
+    database_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    database_mutation_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class LatestExecutionPointer(StrictModel):
+    version: Literal["1.0"] = "1.0"
+    run_id: str = Field(min_length=1)
+    execution_summary: str = Field(min_length=1)
+
+
+class LatestRunManifest(LatestExecutionPointer):
+    report_dir: str = Field(min_length=1)
+    reports: list[str] = Field(min_length=1)
 
 
 def stable_source_id(source: str) -> str:
@@ -382,6 +449,58 @@ def stable_generated_operation_id(source_id: str, method: str, path: str) -> str
         separators=(",", ":"),
     )
     return f"generated_{method.lower()}_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:12]}"
+
+
+def reviewed_binding_fingerprint(binding: ScenarioBinding | dict[str, Any]) -> str:
+    """Hash exactly the material a human approves for execution."""
+    payload = (
+        binding.model_dump(mode="json", exclude_none=True)
+        if isinstance(binding, ScenarioBinding)
+        else binding
+    )
+    material = {
+        key: payload.get(key)
+        for key in (
+            "requirement",
+            "scenario",
+            "automation_scope",
+            "scope_reasons",
+            "operations",
+            "examples",
+            "unresolved",
+        )
+    }
+    encoded = json.dumps(
+        material,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def seal_binding_payload(
+    binding: dict[str, Any],
+    *,
+    reviewer: str,
+    confirmed_at: str | datetime,
+    notes: str,
+) -> dict[str, Any]:
+    """Normalize and seal an edited candidate payload for explicit human approval."""
+    candidate_payload = dict(binding)
+    candidate_payload["binding_status"] = BindingStatus.CANDIDATE.value
+    candidate_payload["review"] = {}
+    candidate = ScenarioBinding.model_validate(candidate_payload)
+    normalized = candidate.model_dump(mode="json", exclude_none=True)
+    normalized["binding_status"] = BindingStatus.CONFIRMED.value
+    normalized["review"] = {
+        "confirmed_by": reviewer,
+        "confirmed_at": confirmed_at,
+        "notes": notes,
+        "reviewed_fingerprint": reviewed_binding_fingerprint(candidate),
+    }
+    return ScenarioBinding.model_validate(normalized).model_dump(mode="json", exclude_none=True)
 
 
 def re_full_date(value: str) -> bool:

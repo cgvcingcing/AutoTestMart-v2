@@ -8,12 +8,14 @@ from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 from bdd_framework.openapi.generator import generate_from_openapi
 from bdd_framework.openapi.index import (
     OpenApiGenerationSchemaError,
+    build_operation_index,
     load_openapi_documents,
     resolve_schema,
 )
 from bdd_framework.config.workspace import configure_workspace, load_workspace_config
 from bdd_framework.infrastructure.yaml import load_yaml
 from bdd_framework.application.contract_runner import build_command, printable_command
+from bdd_framework.openapi.runtime import _runtime_compatible_spec
 
 
 def test_invalid_openapi_fails_fast(tmp_path):
@@ -28,6 +30,70 @@ paths: []
 
     with pytest.raises(OpenAPIValidationError):
         load_openapi_documents(tmp_path)
+
+
+def test_spring_generated_optional_properties_accept_null_without_weakening_required_fields():
+    spec = {
+        "openapi": "3.0.1",
+        "info": {"title": "fixture", "version": "", "description": "Spring Profile: default"},
+        "components": {
+            "schemas": {
+                "ErrorCode": {"type": "string", "enum": ["FAILED"]},
+                "Result": {
+                    "type": "object",
+                    "required": ["status"],
+                    "properties": {
+                        "status": {"type": "string"},
+                        "message": {"type": "string"},
+                        "errorCode": {"$ref": "#/components/schemas/ErrorCode"},
+                    },
+                },
+                "RequiredResult": {
+                    "type": "object",
+                    "required": ["errorCode"],
+                    "properties": {
+                        "errorCode": {"$ref": "#/components/schemas/ErrorCode"},
+                    },
+                },
+            }
+        },
+    }
+
+    normalized = _runtime_compatible_spec(
+        spec,
+        {
+            "spring_generated": "enabled",
+            "java_generator_placeholders": False,
+            "nullable_properties": ["Result.message", "Result.errorCode"],
+        },
+    )
+
+    assert "nullable" not in normalized["components"]["schemas"]["Result"]["properties"]["status"]
+    assert normalized["components"]["schemas"]["Result"]["properties"]["message"]["nullable"] is True
+    assert normalized["components"]["schemas"]["Result"]["properties"]["errorCode"] == {
+        "allOf": [{"$ref": "#/components/schemas/ErrorCode"}],
+        "nullable": True,
+    }
+    assert normalized["components"]["schemas"]["RequiredResult"]["properties"]["errorCode"] == {
+        "$ref": "#/components/schemas/ErrorCode"
+    }
+    assert normalized["components"]["schemas"]["ErrorCode"] == {
+        "type": "string",
+        "enum": ["FAILED"],
+    }
+
+    disabled = _runtime_compatible_spec(
+        spec,
+        {
+            "spring_generated": "disabled",
+            "java_generator_placeholders": False,
+            "nullable_properties": [],
+        },
+    )
+    assert "nullable" not in disabled["components"]["schemas"]["Result"]["properties"]["message"]
+    assert disabled["components"]["schemas"]["Result"]["properties"]["errorCode"] == {
+        "$ref": "#/components/schemas/ErrorCode"
+    }
 
 
 def test_recursive_schema_resolution_fails_explicitly():
@@ -50,6 +116,58 @@ def test_recursive_schema_resolution_fails_explicitly():
 
     with pytest.raises(OpenApiGenerationSchemaError, match="循环"):
         resolve_schema({"$ref": "#/components/schemas/Node"}, spec)
+
+
+def test_recursive_response_schema_is_truncated_for_operation_index(workspace_factory):
+    roots = workspace_factory(openapi="""openapi: 3.0.3
+info: {title: Recursive response, version: 1.0.0}
+paths:
+  /tree:
+    get:
+      operationId: getTree
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Node'}
+components:
+  schemas:
+    Node:
+      type: object
+      properties:
+        name: {type: string}
+        children:
+          type: array
+          items: {$ref: '#/components/schemas/Node'}
+""")
+
+    operation = build_operation_index(roots["openapi"])[0]
+
+    assert operation.response_schema == {"$ref": "#/components/schemas/Node"}
+
+
+def test_response_one_of_does_not_block_operation_index(workspace_factory):
+    roots = workspace_factory(openapi="""openapi: 3.0.3
+info: {title: Polymorphic response, version: 1.0.0}
+paths:
+  /result:
+    get:
+      operationId: getResult
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: string}
+                  - {type: integer}
+""")
+
+    operation = build_operation_index(roots["openapi"])[0]
+
+    assert "oneOf" in operation.response_schema
 
 
 def test_generation_schema_resolves_json_pointer_escapes():
@@ -154,6 +272,13 @@ paths:
   /upload:
     post:
       operationId: uploadFile
+      parameters:
+        - in: query
+          name: attachment
+          schema: {type: string, format: binary}
+        - in: query
+          name: tenant
+          schema: {type: string, example: demo}
       requestBody:
         content:
           multipart/form-data:
@@ -248,7 +373,12 @@ components:
     upload_id, upload = by_operation["uploadFile"]
     assert set(upload["request"]["data"]) == {"description"}
     assert set(upload["request"]["files"]) == {"attachment"}
-    assert datasets[f"{upload_id}.positive"]["values"] == {}
+    assert upload["request"]["params"] == {
+        "attachment": "{{ attachment }}",
+        "tenant": "{{ tenant }}",
+    }
+    assert "Content-Type" not in upload["request"].get("headers", {})
+    assert datasets[f"{upload_id}.positive"]["values"] == {"tenant": "demo"}
     assert set(datasets[f"{upload_id}.positive"]["unresolved_fields"]) == {"attachment", "description"}
 
     _, get_item = by_operation["getItem"]

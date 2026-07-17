@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 from bdd_framework.config.models import ClassificationConfig
 from bdd_framework.domain import ScenarioScope
@@ -16,6 +17,7 @@ E2E_PENDING_SCOPE = ScenarioScope.E2E_PENDING.value
 UNRESOLVED_SCOPE = ScenarioScope.UNRESOLVED.value
 
 _SCOPE_TAGS = {"@api", "@api_indirect", "@e2e_pending", "@unresolved"}
+_ASCII_TOKEN_CHAR = r"A-Za-z0-9_"
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,18 @@ class ScopeClassification:
 
     scope: str
     reasons: list[str]
+
+
+def _contains_ui_keyword(text: str, keyword: str) -> bool:
+    """Match ASCII UI keywords as tokens while preserving CJK substring matching."""
+    if keyword.isascii():
+        return bool(
+            re.search(
+                rf"(?<![{_ASCII_TOKEN_CHAR}]){re.escape(keyword)}(?![{_ASCII_TOKEN_CHAR}])",
+                text,
+            )
+        )
+    return keyword in text
 
 
 def classify_scenario(
@@ -40,7 +54,9 @@ def classify_scenario(
     normalized_tags = {tag.lower().replace("-", "_") for tag in scenario.tags}
     explicit_scopes = sorted(normalized_tags & _SCOPE_TAGS)
     text = scenario.searchable_text()
-    has_ui = bool(normalized_tags & ui_tags) or any(keyword in text for keyword in ui_keywords)
+    has_ui = bool(normalized_tags & ui_tags) or any(
+        _contains_ui_keyword(text, keyword) for keyword in ui_keywords
+    )
     has_api = "@api" in normalized_tags or "@api_indirect" in normalized_tags or any(
         keyword in text for keyword in api_keywords
     )

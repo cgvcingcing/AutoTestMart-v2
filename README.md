@@ -87,6 +87,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 ```
 
 生产安装可从构建出的 wheel 安装。依赖事实源是 `pyproject.toml`；`requirements.lock` 由 pip-tools 针对 `dev` extra 生成，不包含单独按需安装的 `ai` extra。
+仓库 CI 先按 `requirements.lock` 安装开发依赖，再以 `--no-deps` 安装当前源码，避免 CI 每次动态解析不同依赖版本。
 
 ## 配置
 
@@ -125,7 +126,8 @@ $ATM --config "$CFG" prepare
 $ATM --config "$CFG" scaffold
 $ATM --config "$CFG" generate
 $ATM --config "$CFG" binding generate
-# 人工核对并确认外置 Binding
+# 人工填写 operations/effect 后，以当前内容指纹原子确认 Binding
+$ATM --config "$CFG" binding approve SCN-PRODUCT-001 --reviewer tester --note '接口、数据、断言与副作用已核对'
 $ATM --config "$CFG" binding validate
 $ATM --config "$CFG" compile
 $ATM --config "$CFG" run
@@ -140,13 +142,16 @@ Codex 交互式闭环使用受门禁保护的 `ai` 命令组：
 ```bash
 $ATM --config "$CFG" ai init
 $ATM --config "$CFG" ai status --json-output
+$ATM --config "$CFG" ai refresh  # 外置输入、Binding 或数据被人工修改后显式刷新
 $ATM --config "$CFG" ai approve G1 --reviewer tester --note '需求澄清完成'
 $ATM --config "$CFG" ai approve G2 --reviewer tester --note '测试设计已评审'
 $ATM --config "$CFG" ai prepare
-# 人工确认 Binding，基于证据修正测试数据
+# 人工填写 Binding 后执行 binding approve；基于结构化 evidence 修正测试数据
 $ATM --config "$CFG" ai approve G4 --reviewer tester --note '测试数据证据已核对'
 $ATM --config "$CFG" ai pipeline
 ```
+
+`ai status` 是严格只读命令：不刷新门禁、不更新 `updated_at`、不创建目录，也不要求展开与状态读取无关的 secret 环境变量。外置输入、Binding 或数据被人工修改后使用 `ai refresh` 显式刷新；其他变更命令也会在自己的事务内刷新并原子持久化。
 
 失败重试前必须使用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
 
@@ -154,13 +159,17 @@ $ATM --config "$CFG" ai pipeline
 
 ## 核心门禁
 
-- Scenario ID 在所有设计输入中全局唯一。
+- 每个设计 Scenario 必须且只能有一个 `@SCN-*`，至少有一个 `@REQ-*`；Scenario ID 在全部设计输入中全局唯一。
 - 每个场景必须且只能属于 `api`、`api_indirect`、`e2e_pending`、`unresolved` 之一。
 - 候选匹配永远不会自动变成 `confirmed`。
-- confirmed Binding 必须包含完整 operation identity、operations、reviewer、ISO 时间和说明。
+- confirmed Binding 必须包含完整 operation identity、operation effect、operations、reviewer、ISO 时间、说明和匹配当前内容的 `reviewed_fingerprint`。
 - Case、Dataset 和 Binding 的 operation identity 必须完全一致；Dataset 还必须属于指定 Case。
 - 无显式 example/default/const/enum 的请求字段进入 `unresolved_fields`，不会伪造可执行数据。
 - Case 不嵌入响应 Schema；运行时从外置原始 OpenAPI 读取并由 openapi-core 校验。
+- Spring/Java 兼容默认关闭；启用时只转换运行时副本，nullable 仅接受 `Schema.property` 精确白名单，不按描述文本猜测。
 - 所有持久化执行证据在写入前递归脱敏。
+- 每次正式执行生成独立 `run_id`；`latest-execution.yaml` 指向最新 Execution，完整报告生成后 `latest-run.yaml` 才指向对应 run。
+- G6 同时覆盖非只读 HTTP operation 与数据库 mutation；G9 要求全部 confirmed API Scenario Instance 具备互斥 passed 终态和完整 run 隔离报告。
+- `security.redaction.include_response_body` 控制是否持久化响应体；脱敏后超出 `max_response_body_bytes` 时只保留大小和 SHA-256，二进制响应只保留元数据。
 
 详细操作见 `docs/AI-BDD运行手册.md`，协议见 `docs/AI-BDD通用步骤协议.md`，数据库接入见 `docs/数据库读写与数据源使用手册.md`。

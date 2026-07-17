@@ -102,10 +102,12 @@ $ATM --config "$CFG" generate --source-id SOURCE --operation-id OPERATION
 - openapi-spec-validator 先验证原始文档。
 - operation identity 为 `source_id + operation_id + method + path`；缺失 operationId 时生成稳定 ID。
 - 支持本地 `$ref` 和用于生成的保守 `allOf` 合并。
-- 外部或循环 `$ref`、无效 JSON Pointer、`oneOf`、`anyOf` 和 `discriminator` 在生成阶段明确失败，不做猜测性降级。
+- request scaffold 遇到外部或循环 `$ref`、无效 JSON Pointer、`oneOf`、`anyOf` 和 `discriminator` 时明确失败，不做猜测性降级。
+- response operation index 允许在递归边界保留本地 `$ref`，避免为只读响应 schema 无限展开；运行时仍由 openapi-core 使用原始 OpenAPI 校验真实响应。
 - JSON、form-urlencoded、multipart 分别写入对应请求字段。
 - 无显式 `example/default/const/enum` 的被引用请求字段进入 `unresolved_fields`。
 - binary multipart 字段不会在项目中生成固定文件。
+- multipart 文件路径只能指向外置 workspace 的 `input_root`，真实路径和符号链接解析后越界都会阻断；不同 parameter location 的同名字段不会被静默删除。
 - Case 只保存请求模板和 operation identity，不嵌入响应 Schema。
 
 ### 3.4 生成并确认 Binding
@@ -120,8 +122,13 @@ $ATM --config "$CFG" binding generate
 2. 按业务顺序填写唯一的 `sequence`。
 3. 选择与 operation identity 完全一致的 `case_id` 和可选 `dataset_id`。
 4. 明确 assertions 和 extracts。
-5. 将状态改为 `confirmed`。
-6. 填写 `confirmed_by`、ISO `confirmed_at`、`notes`。
+5. 为非 GET/HEAD/OPTIONS operation 显式填写 `effect.classification` 与理由；database mutation 不得标记只读。
+6. 执行以下命令原子写入 `confirmed_by`、ISO `confirmed_at`、`notes` 和当前内容的 `reviewed_fingerprint`，不得手工伪造指纹。
+
+```bash
+$ATM --config "$CFG" binding approve SCN-PRODUCT-001 \
+  --reviewer '<测试人员>' --note '<接口、数据、断言和副作用确认结论>'
+```
 
 ```bash
 $ATM --config "$CFG" binding validate
@@ -149,14 +156,19 @@ $ATM --config "$CFG" run --no-allure
 - CLI 从 wheel 内的 `bdd_framework.behave_support` 安装通用 hooks/steps，不依赖仓库根 `features/`。
 - requests.Session 应用连接池、timeout、Retry、TLS、client certificate、proxy 和 trust_env 策略。
 - StrictUndefined 在发送请求前阻断缺失模板变量。
-- openapi-core 使用原始外置 OpenAPI 对 prepared request 和真实 response 做 operation 级校验。
+- openapi-core 以外置 OpenAPI 为事实源，对 prepared request 和真实 response 做 operation 级校验；如显式启用兼容规则，则只校验受控转换后的内存副本。
+- Spring/Java 兼容默认关闭，不根据 `info.description` 猜测。启用时 Java placeholder 与 nullable 属性分别显式配置，nullable 只接受 `Schema.property` 精确白名单；不会改写原始 OpenAPI。
 - 每个 operation 生成独立 `execution_id`；请求构造失败也保留带 `error_stage` 的 Execution 记录。
+- 每次正式执行生成独立 `run_id`，Execution summary、Allure results 和质量报告均按 run 隔离；持久化使用同目录临时文件和原子替换。
+- `security.redaction.include_response_body=false` 时不写入响应体；开启时，响应头和响应体都会脱敏，脱敏后超出 `max_response_body_bytes` 的响应只保留大小与摘要，二进制只保留元数据。
 - 默认不启用 Allure；安装 `autotestmart[reporting]` 后使用 `--allure` 显式生成外置 Allure results，`--no-allure` 用于明确关闭。
 
 ### 3.7 报告
 
 ```bash
-$ATM --config "$CFG" report
+$ATM --config "$CFG" report                 # 使用 runtime/latest-execution.yaml
+$ATM --config "$CFG" report --run-id RUN_ID # 指定隔离 run
+$ATM --config "$CFG" report --legacy        # 仅显式读取旧根目录 summary
 ```
 
 输出包括：
@@ -168,7 +180,9 @@ $ATM --config "$CFG" report
 - `failed_cases.md`
 - `unified_quality_report.md`
 
-Binding 与 Execution 只按完整严格键关联，不使用场景名或 case 名猜测。
+`run` 在 summary 完整存在后更新 `runtime/latest-execution.yaml`；`report` 始终把正式报告写入 `quality_reports/runs/<run_id>/`，六类报告全部完成后才更新 `quality_reports/latest-run.yaml`。缺少 summary 时直接失败，不生成伪 `not_run` 报告。
+
+报告分三层：Scenario ID 统计设计覆盖；Scenario Instance 按 Outline example 独立统计且最终状态互斥；Operation 行保留请求、响应、断言和完整 execution identity。Binding 与 Execution 只按完整严格键关联，不使用场景名或 case 名猜测。
 
 ### 3.8 Schemathesis
 
@@ -186,13 +200,13 @@ $ATM --config "$CFG" clean --dry-run
 $ATM --config "$CFG" clean
 ```
 
-只处理 manifest 中登记、位于 generated/runtime/report roots 且 `cleanup: true` 的条目。输入、人工 Binding 和标记为 `cleanup: false` 的设计草稿不会被猜测删除。
+只处理 manifest 中登记、位于 generated/runtime/report roots 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 猜测删除；审计保留期结束后应按项目批准的归档/删除流程处置。
 
 ## 4. 推荐执行顺序
 
 ```text
 validate → prepare → scaffold（可选）→ 人工评审设计态 Gherkin
-→ generate → binding generate → 人工确认 Binding
+→ generate → binding generate → 人工填写 operations → binding approve
 → binding validate → compile → run → report → contract（可选）
 ```
 
@@ -208,13 +222,16 @@ $ATM --config "$CFG" ai approve G1 --reviewer '<测试人员>' --note '<需求�
 # Codex 按 testcase-bdd-sdd Skill 设计用例；测试人员明确确认后：
 $ATM --config "$CFG" ai approve G2 --reviewer '<测试人员>' --note '<设计确认结论>'
 $ATM --config "$CFG" ai prepare
-# 人工确认 candidate Binding；Codex 只能推荐，不能代替 confirmed
+# 人工填写 candidate Binding；测试人员执行 binding approve，Codex 不能代替确认
+$ATM --config "$CFG" ai refresh
 # Codex 基于明确证据修正 referenced Case/Dataset；测试人员确认后：
 $ATM --config "$CFG" ai approve G4 --reviewer '<测试人员>' --note '<数据证据与差异>'
 $ATM --config "$CFG" ai pipeline
 ```
 
-如果启用了数据库写能力，G6 还需要单独人工确认。失败后先执行：
+`ai status` 只读取现有 `state.yaml`。它不会刷新输入哈希或改写状态；尚未初始化时返回受控 CLI 错误。人工修改外置输入、Binding 或数据后使用 `ai refresh`；`ai init`、`ai approve`、`ai prepare`、`ai failure-note` 和 `ai pipeline` 也会显式刷新并原子写入状态。
+
+如果存在非只读/未知 HTTP operation、数据库写能力或 database mutation，G6 还需要单独人工确认。带 `--tags` 的部分执行不会通过完整闭环 G9。失败后先执行：
 
 ```bash
 $ATM --config "$CFG" ai failure-note \

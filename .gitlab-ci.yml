@@ -14,8 +14,12 @@ default:
 verify:
   stage: verify
   script:
-    - python -m pip install -e '.[dev]'
+    - python -m pip install -r requirements.lock
+    - python -m pip install -e . --no-deps
+    - python -m compileall -q bdd_framework tests
     - python -m pytest -q
+    - python -m pip check
+    - git diff --check
     - git diff --exit-code -- config/schema/ai-bdd-workspace.schema.json
 
 database-integration:
@@ -28,7 +32,8 @@ database-integration:
     DOCKER_TLS_CERTDIR: ""
     AUTOTESTMART_RUN_MYSQL_INTEGRATION: "1"
   script:
-    - python -m pip install -e '.[test,database,test-database]'
+    - python -m pip install -r requirements.lock
+    - python -m pip install -e . --no-deps
     - python -m pytest -q tests/integration/test_database_mysql.py
 
 wheel:
@@ -39,8 +44,10 @@ wheel:
     - python -m venv /tmp/autotestmart-wheel-check
     - /tmp/autotestmart-wheel-check/bin/python -m pip install --upgrade pip
     - /tmp/autotestmart-wheel-check/bin/python -m pip install dist/*.whl
+    - /tmp/autotestmart-wheel-check/bin/python -m pip install 'pytest>=8.3,<10'
     - /tmp/autotestmart-wheel-check/bin/autotestmart --help
     - /tmp/autotestmart-wheel-check/bin/python -c 'import bdd_framework; import bdd_framework.cli; import bdd_framework.behave_support'
+    - AUTOTESTMART_RUNTIME_PYTHON=/tmp/autotestmart-wheel-check/bin/python /tmp/autotestmart-wheel-check/bin/python -m pytest -q tests/integration/test_pipeline_smoke.py
     - if /tmp/autotestmart-wheel-check/bin/python -m pip show SQLAlchemy; then exit 1; fi
     - if /tmp/autotestmart-wheel-check/bin/python -m pip show openpyxl; then exit 1; fi
     - if /tmp/autotestmart-wheel-check/bin/python -m pip show schemathesis; then exit 1; fi

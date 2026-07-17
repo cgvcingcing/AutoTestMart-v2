@@ -410,11 +410,6 @@
           },
           "title": "Negative Status By Reason",
           "type": "object"
-        },
-        "require_explicit_examples": {
-          "default": true,
-          "title": "Require Explicit Examples",
-          "type": "boolean"
         }
       },
       "title": "GenerationPolicy",
@@ -604,6 +599,34 @@
       "title": "MatchingWeights",
       "type": "object"
     },
+    "OpenApiCompatibilityConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "spring_generated": {
+          "default": "disabled",
+          "enum": [
+            "enabled",
+            "disabled"
+          ],
+          "title": "Spring Generated",
+          "type": "string"
+        },
+        "java_generator_placeholders": {
+          "default": false,
+          "title": "Java Generator Placeholders",
+          "type": "boolean"
+        },
+        "nullable_properties": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nullable Properties",
+          "type": "array"
+        }
+      },
+      "title": "OpenApiCompatibilityConfig",
+      "type": "object"
+    },
     "OrchestrationConfig": {
       "additionalProperties": false,
       "properties": {
@@ -723,6 +746,13 @@
           "default": true,
           "title": "Include Response Body",
           "type": "boolean"
+        },
+        "max_response_body_bytes": {
+          "default": 1000000,
+          "maximum": 50000000,
+          "minimum": 1024,
+          "title": "Max Response Body Bytes",
+          "type": "integer"
         }
       },
       "title": "RedactionConfig",
@@ -972,6 +1002,9 @@
     },
     "security": {
       "$ref": "#/$defs/SecurityConfig"
+    },
+    "openapi_compatibility": {
+      "$ref": "#/$defs/OpenApiCompatibilityConfig"
     },
     "matching": {
       "$ref": "#/$defs/MatchingConfig"

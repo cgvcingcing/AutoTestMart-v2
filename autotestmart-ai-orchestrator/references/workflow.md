@@ -15,7 +15,7 @@ AI 读取 Skill
 
 ## 1. 初始化与需求澄清
 
-- 执行 `ai init` 和 `ai status --json-output`。
+- 执行 `ai init` 显式刷新门禁，再执行只读的 `ai status --json-output`；不得把 status 读取本身当作状态变化证据。
 - 读取 `inputs.raw_requirements`、`inputs.normalized_prd` 和 `inputs.openapi` 指向的外置文件。
 - 输出需求事实、假设、矛盾、缺失项和澄清问题。
 - 把过程记录放在 `<generated_root>/orchestration/`，不得写入框架仓库。
@@ -43,13 +43,13 @@ AI 读取 Skill
 autotestmart --config "$CFG" ai prepare
 ```
 
-该命令生成 Case/Dataset 和 candidate Binding。Codex应逐场景比对需求、Gherkin 和完整 OpenAPI operation identity，提出推荐但不得自行 confirmed。测试人员完成确认后再次执行 `ai status`，G3 应为 `passed`。
+该命令生成 Case/Dataset 和 candidate Binding。Codex应逐场景比对需求、Gherkin、完整 OpenAPI operation identity 和 operation effect，提出推荐但不得自行 confirmed。测试人员填写 operations 后执行 `binding approve <SCENARIO_ID> --reviewer ... --note ...` 原子生成 reviewed_fingerprint；随后执行 `ai refresh`，再用只读 `ai status` 核对 G3。
 
 OpenAPI 或设计输入发生变化后，旧的 prepared 资产版本会自动失效；必须重新执行 `ai prepare`，再重新评审 Binding 和受影响的 Case/Dataset。
 
 ## 4. 测试数据证据
 
-- 只修复 referenced Case/Dataset 中的 `unresolved_fields`。
+- 只修复 referenced Case/Dataset 中的 `unresolved_fields`，并为对应 `evidence_required_fields` 写入结构化 evidence。
 - 允许的证据：需求原文、用户澄清、OpenAPI 显式 example/default/const/enum、受控外部数据源或命名查询。
 - 禁止把猜测值伪装成可执行数据；禁止通过修改 expected status/assertion 迎合实际响应。
 - 展示修改差异和证据，用户确认后执行：
@@ -58,7 +58,7 @@ OpenAPI 或设计输入发生变化后，旧的 prepared 资产版本会自动�
   autotestmart --config "$CFG" ai approve G4 --reviewer "<测试人员>" --note "<证据与差异>"
   ```
 
-- 如配置启用数据库写能力，再单独确认 G6。
+- 如存在非只读/未知 HTTP operation、数据库写能力或 database mutation，再单独确认 G6。
 
 ## 5. 受控执行
 
@@ -91,4 +91,4 @@ autotestmart --config "$CFG" ai pipeline
 
 ## 7. 报告汇总
 
-读取 `ai status --json-output` 和 `report_root`。G9 未通过时不得宣称完成；应明确报告阻塞门禁和下一步人工动作。
+读取 `ai status --json-output`、`latest-run.yaml` 和对应 `reports/.../runs/<run_id>/`。G9 未通过时不得宣称完成；应明确报告阻塞门禁和下一步人工动作。Scenario ID 覆盖、Scenario Instance 结果和 Operation 结果必须分开汇总。

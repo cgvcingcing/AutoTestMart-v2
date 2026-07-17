@@ -12,9 +12,6 @@ from gherkin.parser import Parser
 
 _SCENARIO_ID_PATTERNS = (
     re.compile(r"^@(SCN-[A-Za-z0-9_.-]+)$", re.IGNORECASE),
-    re.compile(r"^@(SCENARIO-[A-Za-z0-9_.-]+)$", re.IGNORECASE),
-    re.compile(r"^@(SID-[A-Za-z0-9_.-]+)$", re.IGNORECASE),
-    re.compile(r"^@scenario[_-]id[:=]([A-Za-z0-9_.-]+)$", re.IGNORECASE),
 )
 
 

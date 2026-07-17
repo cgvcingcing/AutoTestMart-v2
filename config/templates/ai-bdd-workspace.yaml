@@ -84,7 +84,17 @@ security:
     query_parameters: [access_token, api_key, token]
     mask: "***REDACTED***"
     max_text_length: 20000
+    # false 时 Execution 不持久化 response_body；响应 header 始终按相同规则脱敏。
     include_response_body: true
+    # 脱敏后的 JSON 按 UTF-8 序列化后超过该值时，仅保留字节数与 SHA-256。
+    max_response_body_bytes: 1000000
+
+# OpenAPI 兼容转换只作用于运行时副本，不改写外置原始文档。
+openapi_compatibility:
+  spring_generated: disabled  # enabled / disabled；不得按 description 自动推断
+  java_generator_placeholders: false
+  # 启用 Spring 兼容后，只允许精确列出的 Schema.property 接受 null。
+  nullable_properties: []
 
 matching:
   candidate_limit: 3
@@ -120,7 +130,6 @@ orchestration:
 generation:
   positive_status: null
   negative_status_by_reason: {}
-  require_explicit_examples: true
 
 # Engine 按需创建；连接 URL 只能来自具名环境变量。
 # 读写使用独立凭据，url_env 与 write_url_env 不得同名。仅在受控测试数据准备/清理需要时启用写能力。

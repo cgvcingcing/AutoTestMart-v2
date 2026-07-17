@@ -144,10 +144,17 @@ class RedactionConfig(ConfigModel):
     mask: str = "***REDACTED***"
     max_text_length: int = Field(default=20000, ge=256)
     include_response_body: bool = True
+    max_response_body_bytes: int = Field(default=1_000_000, ge=1024, le=50_000_000)
 
 
 class SecurityConfig(ConfigModel):
     redaction: RedactionConfig = Field(default_factory=RedactionConfig)
+
+
+class OpenApiCompatibilityConfig(ConfigModel):
+    spring_generated: Literal["enabled", "disabled"] = "disabled"
+    java_generator_placeholders: bool = False
+    nullable_properties: list[str] = Field(default_factory=list)
 
 
 class ConfidenceConfig(ConfigModel):
@@ -208,7 +215,6 @@ class AiProviderConfig(ConfigModel):
 class GenerationPolicy(ConfigModel):
     positive_status: int | None = None
     negative_status_by_reason: dict[str, int] = Field(default_factory=dict)
-    require_explicit_examples: bool = True
 
 
 class OrchestrationConfig(ConfigModel):
@@ -329,6 +335,9 @@ class WorkspaceConfigModel(ConfigModel):
     environment: EnvironmentConfig
     transport: TransportConfig = Field(default_factory=TransportConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
+    openapi_compatibility: OpenApiCompatibilityConfig = Field(
+        default_factory=OpenApiCompatibilityConfig
+    )
     matching: MatchingConfig = Field(default_factory=MatchingConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
     ai: AiProviderConfig = Field(default_factory=AiProviderConfig)

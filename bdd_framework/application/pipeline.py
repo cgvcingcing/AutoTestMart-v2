@@ -29,6 +29,8 @@ class PipelineResult:
     report_paths: tuple[Path, ...]
     behave_exit_code: int
     allure_report: Path | None
+    run_id: str = ""
+    execution_summary_path: Path | None = None
 
 
 def run_pipeline(
@@ -57,15 +59,22 @@ def run_pipeline(
         clean_generated_artifacts(emit=emit, workspace=config)
 
     generated = generate_from_openapi(workspace=config) if generate_assets else []
-    bindings = generate_bindings(
-        config.design_feature_inputs(),
-        config.binding_dir(),
-        workspace=config,
+    bindings = (
+        generate_bindings(
+            config.design_feature_inputs(),
+            config.binding_dir(),
+            workspace=config,
+        )
+        if generate_assets
+        else []
     )
     if emit:
         action = "generated" if generate_assets else "reused reviewed"
         emit(f"{action} cases/datasets: {len(generated) if generate_assets else 'existing'}")
-        emit(f"generated bindings: {len(bindings)}")
+        emit(
+            f"{'generated' if generate_assets else 'reused reviewed'} bindings: "
+            f"{len(bindings) if generate_assets else 'existing'}"
+        )
     fail_on_unresolved = bool(config.behavior("fail_on_unresolved_binding", True))
     compilation = compile_bindings(
         config.binding_dir(),
@@ -83,27 +92,35 @@ def run_pipeline(
         formatter="pretty",
         workspace=config,
     )
-    reports = generate_quality_reports(config)
-    allure_report = _generate_allure_html(config, emit) if allure else None
+    run_id = getattr(execution, "run_id", "")
+    reports = generate_quality_reports(
+        config,
+        execution_summary_path=getattr(execution, "execution_summary_path", None),
+        run_id=run_id or None,
+    )
+    allure_report = _generate_allure_html(config, run_id, emit) if allure else None
     return PipelineResult(
         tuple(compilation.feature_paths),
         tuple(reports),
         execution.exit_code,
         allure_report,
+        run_id,
+        getattr(execution, "execution_summary_path", None),
     )
 
 
 def _generate_allure_html(
     config: WorkspaceConfig,
+    run_id: str,
     emit: Callable[[str], None] | None,
 ) -> Path | None:
     executable = shutil.which("allure")
-    results = config.allure_results_dir()
+    results = config.allure_results_dir(run_id)
     if not executable or not results.exists():
         if emit:
             emit(f"allure CLI 未安装，已保留结果目录：{results}")
         return None
-    output = config.allure_report_dir()
+    output = config.allure_report_dir(run_id)
     completed = subprocess.run(
         [executable, "generate", str(results), "-o", str(output), "--clean"],
         cwd=config.runtime_root,
@@ -112,7 +129,7 @@ def _generate_allure_html(
     if completed.returncode:
         raise subprocess.CalledProcessError(completed.returncode, completed.args)
     if output.exists():
-        record_generated([output], "allure_report", workspace=config)
+        record_generated([output], "allure_report", cleanup=False, workspace=config)
         return output
     return None
 

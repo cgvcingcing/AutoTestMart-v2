@@ -5,6 +5,8 @@ from typing import Any
 
 import yaml
 
+from bdd_framework.infrastructure.files import atomic_write_text
+
 
 def load_yaml(path: Path) -> Any:
     """Load a YAML file, returning an empty dict for empty files."""
@@ -17,7 +19,8 @@ def load_yaml(path: Path) -> Any:
 
 
 def dump_yaml(path: Path, data: Any) -> None:
-    """Write YAML data to a file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as file:
-        yaml.safe_dump(data, file, allow_unicode=True, sort_keys=False)
+    """Atomically write YAML data to a file."""
+    atomic_write_text(
+        path,
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+    )

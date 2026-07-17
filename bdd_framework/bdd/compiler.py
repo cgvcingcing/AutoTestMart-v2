@@ -10,7 +10,7 @@ from typing import Any
 from bdd_framework.bdd.classifier import API_INDIRECT_SCOPE, API_SCOPE, E2E_PENDING_SCOPE
 from bdd_framework.runtime.cases import find_case, get_dataset_asset_for_case
 from bdd_framework.domain import BindingDocument, BoundOperation, OpenApiOperationIdentity, ScenarioBinding
-from bdd_framework.bdd.examples import expand_for_examples, find_placeholders
+from bdd_framework.bdd.examples import expand_for_examples, find_placeholders, render_example
 from bdd_framework.infrastructure.manifest import record_generated
 from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.binding.repository import load_binding_documents
@@ -124,17 +124,25 @@ def _compile_scenario(binding: dict[str, Any]) -> list[str]:
     if placeholders:
         _validate_examples(scenario_id, examples, placeholders)
 
-    kind = "场景大纲" if placeholders else "场景"
-    lines = [
-        "  " + " ".join(dict.fromkeys(tags)),
-        f"  {kind}: {scenario.get('name', scenario_id)}",
-        *[f"    {line}" for line in step_lines],
-    ]
-    if placeholders:
-        headers = list(examples[0].keys())
-        lines.extend(["", "    例子:", "      | " + " | ".join(headers) + " |"]) 
-        for row in examples:
-            lines.append("      | " + " | ".join(_table_cell(row.get(header, "")) for header in headers) + " |")
+    if not placeholders:
+        return [
+            "  " + " ".join(dict.fromkeys(tags)),
+            f"  场景: {scenario.get('name', scenario_id)}",
+            *[f"    {line}" for line in step_lines],
+        ]
+
+    lines: list[str] = []
+    for index, row in enumerate(examples, start=1):
+        rendered = render_example(binding, row)
+        rendered_steps = _compile_operations(rendered.get("operations", []))
+        instance_tags = [*tags, f"@ATM-EXAMPLE-{index:03d}"]
+        if lines:
+            lines.append("")
+        lines.extend([
+            "  " + " ".join(dict.fromkeys(instance_tags)),
+            f"  场景: {scenario.get('name', scenario_id)} [example {index:03d}]",
+            *[f"    {line}" for line in rendered_steps],
+        ])
     return lines
 
 

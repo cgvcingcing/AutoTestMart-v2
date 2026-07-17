@@ -9,10 +9,18 @@ from pathlib import Path
 from typing import Iterable
 
 from bdd_framework.application.pipeline import PipelineResult, run_pipeline
+from bdd_framework.bdd.examples import expand_for_examples, find_placeholders
 from bdd_framework.binding.generator import generate_bindings
 from bdd_framework.binding.repository import load_binding_documents
 from bdd_framework.config.workspace import WorkspaceConfig, WorkspaceConfigError
-from bdd_framework.domain import BindingStatus, ScenarioScope
+from bdd_framework.config.redaction import contains_unredacted_sensitive_data
+from bdd_framework.domain import (
+    ArtifactNames,
+    BindingStatus,
+    ExecutionSummary,
+    LatestRunManifest,
+    ScenarioScope,
+)
 from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
 from bdd_framework.openapi.generator import generate_from_openapi
 from bdd_framework.orchestration.models import (
@@ -65,8 +73,19 @@ def initialize_orchestration(
 
 
 def load_orchestration_state(workspace: WorkspaceConfig) -> OrchestrationState:
-    """Load and refresh the current orchestration session."""
-    return initialize_orchestration(workspace)
+    """Read the persisted orchestration state without refresh or filesystem writes."""
+    path = state_path(workspace)
+    if not path.exists():
+        raise WorkspaceConfigError("尚未初始化 AI 编排会话；请先执行 ai init")
+    return _load_state(path)
+
+
+def refresh_orchestration_state(workspace: WorkspaceConfig) -> OrchestrationState:
+    """Explicitly refresh derived gates and persist the resulting state."""
+    state = load_orchestration_state(workspace)
+    _refresh_state(state, workspace)
+    _save_state(state, workspace)
+    return state
 
 
 def approve_gate(
@@ -76,7 +95,7 @@ def approve_gate(
     reviewer: str,
     note: str,
 ) -> OrchestrationState:
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
     if gate_id not in HUMAN_GATES:
         raise WorkspaceConfigError(f"{gate_id} 是自动门禁，不接受人工 approve")
     _require_human_gate_prerequisite(state, gate_id)
@@ -88,8 +107,9 @@ def approve_gate(
     elif gate_id == "G6":
         if state.gates["G6"].status == GateStatus.NOT_APPLICABLE:
             return state
-        evidence = []
-        evidence_hash = _hash_json(workspace.databases())
+        side_effects = _side_effect_snapshot(workspace)
+        evidence = [json.dumps(item, ensure_ascii=False, sort_keys=True) for item in side_effects]
+        evidence_hash = _hash_json(side_effects)
     else:
         key = "requirements" if gate_id == "G1" else "design"
         evidence_hash = state.input_hashes.get(key, "")
@@ -121,7 +141,7 @@ def approve_gate(
 
 def prepare_execution_assets(workspace: WorkspaceConfig) -> OrchestrationState:
     """Generate OpenAPI assets and candidate bindings after requirement/design approval."""
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
     _require_status(state, "G0", {GateStatus.PASSED})
     _require_status(state, "G1", {GateStatus.APPROVED})
     _require_status(state, "G2", {GateStatus.APPROVED})
@@ -153,7 +173,7 @@ def record_failure_analysis(
     action: str,
     evidence: list[str] | None = None,
 ) -> OrchestrationState:
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
     if not state.retry_analysis_required:
         raise WorkspaceConfigError("当前没有待分析的失败执行")
     if state.failure_iterations >= state.max_failure_iterations:
@@ -184,7 +204,7 @@ def run_gated_pipeline(
     emit=None,
 ) -> tuple[OrchestrationState, PipelineResult]:
     """Run the deterministic pipeline only after every pre-execution gate passes."""
-    state = load_orchestration_state(workspace)
+    state = refresh_orchestration_state(workspace)
     if state.retry_analysis_required:
         raise WorkspaceConfigError("上次失败尚未记录根因和受控修改，不允许再次执行")
     for gate_id, statuses in (
@@ -216,6 +236,7 @@ def run_gated_pipeline(
         raise
 
     state.last_exit_code = result.behave_exit_code
+    state.last_run_id = result.run_id
     if result.behave_exit_code:
         state.gates["G5"].status = GateStatus.PASSED if result.report_paths else GateStatus.BLOCKED
         state.gates["G5"].summary = "dry-run 已通过，执行阶段失败" if result.report_paths else "dry-run 或执行前门禁失败"
@@ -225,10 +246,21 @@ def run_gated_pipeline(
     else:
         state.gates["G5"].status = GateStatus.PASSED
         state.gates["G5"].summary = "编译、dry-run 与正式执行均已通过"
-        complete = bool(result.report_paths) and all(path.exists() for path in result.report_paths)
+        summary_path = result.execution_summary_path
+        complete, completion_summary = _g9_completeness(
+            workspace,
+            result,
+            tags=tags,
+        )
         state.gates["G9"].status = GateStatus.PASSED if complete else GateStatus.BLOCKED
-        state.gates["G9"].summary = "质量报告已完整生成" if complete else "未生成完整质量报告"
-        state.gates["G9"].evidence = [str(path) for path in result.report_paths]
+        if complete:
+            state.gates["G9"].summary = "run 隔离执行证据和互斥统计报告完整，脱敏检查通过"
+        else:
+            state.gates["G9"].summary = completion_summary
+        state.gates["G9"].evidence = [
+            *([str(summary_path)] if summary_path else []),
+            *(str(path) for path in result.report_paths),
+        ]
         state.retry_analysis_required = False
     _save_state(state, workspace)
     return state, result
@@ -258,7 +290,7 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
     _invalidate_changed_approval(
         state,
         "G6",
-        _hash_json(workspace.databases()),
+        _hash_json(_side_effect_snapshot(workspace)),
         ("G5", "G9"),
     )
 
@@ -292,13 +324,24 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
         binding_status, binding_summary, binding_evidence = GateStatus.PENDING, summary, []
     else:
         binding_status, binding_summary, binding_evidence = _binding_readiness(workspace)
+    previous_binding_hash = state.gates["G3"].evidence_hash
+    current_binding_hash = current_hashes["bindings"]
+    if previous_binding_hash and previous_binding_hash != current_binding_hash:
+        for gate_id in ("G4", "G5", "G6", "G7", "G9"):
+            _reset_gate(state.gates[gate_id], "Binding 受评审内容变化，必须重新完成人工门禁")
+        state.history.append(
+            HistoryEvent(event="binding_review_invalidated", detail="confirmed Binding 内容指纹发生变化")
+        )
     _set_gate(state, "G3", binding_status, binding_summary, binding_evidence)
+    if binding_status == GateStatus.PASSED:
+        state.gates["G3"].evidence_hash = current_binding_hash
 
-    writes_enabled = [name for name, value in workspace.databases().items() if value.get("write_enabled")]
-    if not writes_enabled:
-        _set_gate(state, "G6", GateStatus.NOT_APPLICABLE, "未启用数据库写能力")
+    side_effects = _side_effect_snapshot(workspace)
+    if not side_effects:
+        _set_gate(state, "G6", GateStatus.NOT_APPLICABLE, "未发现 HTTP 或数据库写副作用")
     elif state.gates["G6"].status != GateStatus.APPROVED:
-        _set_gate(state, "G6", GateStatus.PENDING, f"等待人工授权写数据源：{', '.join(writes_enabled)}")
+        labels = [str(item["identity"]) for item in side_effects]
+        _set_gate(state, "G6", GateStatus.PENDING, f"等待人工授权副作用：{', '.join(labels)}")
 
     if not (
         state.retry_analysis_required
@@ -354,22 +397,198 @@ def _data_readiness(workspace: WorkspaceConfig) -> tuple[bool, str, list[str]]:
         for binding in document.bindings:
             if binding.binding_status != BindingStatus.CONFIRMED:
                 continue
-            for operation in binding.operations:
-                case = cases.get(operation.case_id)
-                if case is None:
-                    issues.append(f"缺少 Case：{operation.case_id}")
-                elif case.get("unresolved_fields"):
-                    issues.append(f"Case {operation.case_id} 未解决：{case['unresolved_fields']}")
-                if operation.dataset_id:
-                    dataset = datasets.get(operation.dataset_id)
-                    if dataset is None:
-                        issues.append(f"缺少 Dataset：{operation.dataset_id}")
-                    elif dataset.get("unresolved_fields"):
-                        issues.append(f"Dataset {operation.dataset_id} 未解决：{dataset['unresolved_fields']}")
+            binding_payload = binding.model_dump(mode="python", exclude_none=True)
+            examples = binding_payload.get("examples", []) or []
+            for operation in binding_payload.get("operations", []) or []:
+                resolved_operations = (
+                    expand_for_examples(operation, examples)
+                    if find_placeholders(operation)
+                    else [(operation, None)]
+                )
+                for resolved_operation, _ in resolved_operations:
+                    case_id = str(resolved_operation.get("case_id", ""))
+                    case = cases.get(case_id)
+                    if case is None:
+                        issues.append(f"缺少 Case：{case_id}")
+                    elif case.get("unresolved_fields"):
+                        issues.append(f"Case {case_id} 未解决：{case['unresolved_fields']}")
+                    elif case is not None:
+                        _append_missing_evidence(issues, f"Case {case_id}", case)
+                    dataset_id = resolved_operation.get("dataset_id")
+                    if dataset_id:
+                        dataset = datasets.get(str(dataset_id))
+                        if dataset is None:
+                            issues.append(f"缺少 Dataset：{dataset_id}")
+                        elif dataset.get("unresolved_fields"):
+                            issues.append(f"Dataset {dataset_id} 未解决：{dataset['unresolved_fields']}")
+                        else:
+                            _append_missing_evidence(issues, f"Dataset {dataset_id}", dataset)
     for directory in (workspace.case_dir(), workspace.dataset_dir()):
         if directory.exists():
             evidence.update(str(path) for path in directory.rglob("*.yaml"))
     return not issues, "；".join(issues) if issues else "已引用测试数据均有明确证据且无 unresolved_fields", sorted(evidence)
+
+
+def _append_missing_evidence(issues: list[str], label: str, asset: dict) -> None:
+    required = {str(item) for item in asset.get("evidence_required_fields", []) or []}
+    provided = {
+        str(item.get("field"))
+        for item in asset.get("evidence", []) or []
+        if isinstance(item, dict) and item.get("source_ref")
+    }
+    missing = sorted(required - provided)
+    if missing:
+        issues.append(f"{label} 缺少字段证据：{missing}")
+
+
+def _side_effect_snapshot(workspace: WorkspaceConfig) -> list[dict[str, object]]:
+    effects: list[dict[str, object]] = [
+        {
+            "identity": f"database:{name}",
+            "classification": "mutating",
+            "reason": "database write capability enabled",
+        }
+        for name, config in sorted(workspace.databases().items())
+        if config.get("write_enabled")
+    ]
+    try:
+        documents = load_binding_documents(workspace.binding_dir())
+    except Exception:
+        return effects
+    for _, document in documents:
+        for binding in document.bindings:
+            if binding.binding_status != BindingStatus.CONFIRMED:
+                continue
+            for operation in binding.operations:
+                effect = operation.effect
+                if effect is None or effect.classification == "read_only":
+                    continue
+                effects.append({
+                    "identity": operation.identity.key,
+                    "classification": effect.classification,
+                    "reason": effect.reason,
+                    "database_mutations": [
+                        item.model_dump(mode="json") for item in operation.database_mutations
+                    ],
+                })
+    return effects
+
+
+def _g9_completeness(
+    workspace: WorkspaceConfig,
+    result: PipelineResult,
+    *,
+    tags: str | None,
+) -> tuple[bool, str]:
+    if tags:
+        return False, "使用 --tags 的部分执行不能通过完整闭环 G9"
+    if not result.run_id or result.execution_summary_path is None:
+        return False, "缺少 run_id 或 Execution summary 路径"
+    summary_path = result.execution_summary_path
+    if not summary_path.is_file():
+        return False, f"Execution summary 不存在：{summary_path}"
+    try:
+        summary_payload = load_yaml(summary_path)
+        summary = ExecutionSummary.model_validate(summary_payload)
+    except Exception as exc:
+        return False, f"Execution summary 契约无效：{exc}"
+    if summary.run_id != result.run_id:
+        return False, "Execution summary.run_id 与当前 run_id 不一致"
+    if summary.errors:
+        return False, "Execution summary 包含未解决执行记录错误"
+    if not summary.executions:
+        return False, "Execution summary 没有任何 operation 执行记录"
+    if contains_unredacted_sensitive_data(summary_payload, workspace=workspace):
+        return False, "执行证据包含未脱敏敏感值"
+    if any(item.run_id != result.run_id for item in summary.executions):
+        return False, "Execution 记录包含其他 run_id"
+    if any(item.scenario_status.value != "passed" for item in summary.executions):
+        return False, "Execution 记录包含非 passed 终态"
+
+    expected = _expected_execution_keys(workspace)
+    actual = {
+        (
+            item.scenario_instance_id,
+            item.operation_sequence,
+            item.operation.key,
+            item.case_id,
+            item.dataset_id,
+        )
+        for item in summary.executions
+    }
+    if len(actual) != len(summary.executions):
+        return False, "Execution summary 包含重复 operation 执行记录"
+    if actual != expected:
+        missing = len(expected - actual)
+        unexpected = len(actual - expected)
+        return False, f"Scenario Instance 执行覆盖不完整：缺少 {missing}，额外 {unexpected}"
+
+    report_dir = workspace.run_quality_report_dir(result.run_id)
+    expected_reports = {
+        report_dir / name
+        for name in (
+            ArtifactNames.CANDIDATE_MATRIX,
+            ArtifactNames.TRACE_MATRIX,
+            ArtifactNames.COVERAGE_SUMMARY,
+            ArtifactNames.HUMAN_REPORT,
+            ArtifactNames.FAILED_CASES,
+            ArtifactNames.UNIFIED_REPORT,
+        )
+    }
+    actual_reports = {path.resolve() for path in result.report_paths}
+    if actual_reports != {path.resolve() for path in expected_reports}:
+        return False, "质量报告集合或 run 隔离目录不符合契约"
+    if not all(path.is_file() for path in expected_reports):
+        return False, "质量报告文件不完整"
+    try:
+        latest = LatestRunManifest.model_validate(load_yaml(workspace.latest_run_manifest_path()))
+    except Exception as exc:
+        return False, f"latest-run manifest 无效：{exc}"
+    if (
+        latest.run_id != result.run_id
+        or Path(latest.execution_summary).resolve() != summary_path.resolve()
+        or Path(latest.report_dir).resolve() != report_dir.resolve()
+        or {Path(path).resolve() for path in latest.reports} != actual_reports
+    ):
+        return False, "latest-run manifest 与当前 run 证据不一致"
+    return True, "完整"
+
+
+def _expected_execution_keys(workspace: WorkspaceConfig) -> set[tuple[str, int, str, str, str | None]]:
+    expected: set[tuple[str, int, str, str, str | None]] = set()
+    for _, document in load_binding_documents(workspace.binding_dir()):
+        for binding in document.bindings:
+            if (
+                binding.binding_status != BindingStatus.CONFIRMED
+                or binding.automation_scope not in {ScenarioScope.API, ScenarioScope.API_INDIRECT}
+            ):
+                continue
+            payload = binding.model_dump(mode="python", exclude_none=True)
+            examples = payload.get("examples", []) or []
+            for operation in payload.get("operations", []) or []:
+                expanded = (
+                    expand_for_examples(operation, examples)
+                    if find_placeholders(operation)
+                    else [(operation, None)]
+                )
+                for resolved, example_index in expanded:
+                    instance_id = binding.scenario.scenario_id
+                    if example_index is not None:
+                        instance_id += f"#example-{example_index + 1:03d}"
+                    identity = ":".join((
+                        str(resolved["source_id"]),
+                        str(resolved["operation_id"]),
+                        str(resolved["method"]).upper(),
+                        str(resolved["path"]),
+                    ))
+                    expected.add((
+                        instance_id,
+                        int(resolved["sequence"]),
+                        identity,
+                        str(resolved["case_id"]),
+                        str(resolved["dataset_id"]) if resolved.get("dataset_id") else None,
+                    ))
+    return expected
 
 
 def _record_failure(state: OrchestrationState, detail: str) -> None:
@@ -511,12 +730,21 @@ def _expectation_hash(workspace: WorkspaceConfig) -> str:
                         "operations": [
                             {
                                 "sequence": operation.sequence,
+                                "source_id": operation.source_id,
+                                "operation_id": operation.operation_id,
+                                "method": operation.method,
+                                "path": operation.path,
                                 "case_id": operation.case_id,
                                 "dataset_id": operation.dataset_id,
                                 "assertions": [item.model_dump(mode="json") for item in operation.assertions],
+                                "extracts": [item.model_dump(mode="json") for item in operation.extracts],
                                 "database_assertions": [
                                     item.model_dump(mode="json") for item in operation.database_assertions
                                 ],
+                                "database_mutations": [
+                                    item.model_dump(mode="json") for item in operation.database_mutations
+                                ],
+                                "effect": operation.effect.model_dump(mode="json") if operation.effect else None,
                             }
                             for operation in binding.operations
                         ],

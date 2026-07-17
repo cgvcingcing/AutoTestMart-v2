@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -40,6 +41,12 @@ def test_full_external_pipeline_smoke(tmp_path):
     thread.start()
     try:
         workspace = tmp_path / "external-workspace"
+        runtime_python = os.environ.get("AUTOTESTMART_RUNTIME_PYTHON", sys.executable)
+        command_env = os.environ.copy()
+        if "AUTOTESTMART_RUNTIME_PYTHON" in os.environ:
+            command_env.pop("PYTHONPATH", None)
+        else:
+            command_env["PYTHONPATH"] = str(PROJECT_ROOT)
         input_root = workspace / "inputs"
         generated_root = workspace / "generated"
         runtime_root = workspace / "runtime"
@@ -129,7 +136,7 @@ paths:
 
         candidate = subprocess.run(
             [
-                sys.executable,
+                runtime_python,
                 "-m",
                 "bdd_framework",
                 "--config",
@@ -137,7 +144,8 @@ paths:
                 "binding",
                 "generate",
             ],
-            cwd=PROJECT_ROOT,
+            cwd=workspace,
+            env=command_env,
             check=False,
             capture_output=True,
             text=True,
@@ -147,7 +155,6 @@ paths:
         binding_document = yaml.safe_load(binding_path.read_text(encoding="utf-8"))
         binding = binding_document["bindings"][0]
         candidate = binding["operation_candidates"][0]
-        binding["binding_status"] = "confirmed"
         binding["operations"] = [
             {
                 "sequence": 1,
@@ -164,26 +171,44 @@ paths:
                 ],
             }
         ]
-        binding["review"] = {
-            "confirmed_by": "integration-test",
-            "confirmed_at": "2026-07-10",
-            "notes": "pipeline smoke",
-        }
         binding_path.write_text(
             yaml.safe_dump(binding_document, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
         )
+        approved = subprocess.run(
+            [
+                runtime_python,
+                "-m",
+                "bdd_framework",
+                "--config",
+                str(config_path),
+                "binding",
+                "approve",
+                "SCN-PING-001",
+                "--reviewer",
+                "integration-test",
+                "--note",
+                "pipeline smoke",
+            ],
+            cwd=workspace,
+            env=command_env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert approved.returncode == 0, approved.stdout + approved.stderr
 
         completed = subprocess.run(
             [
-                sys.executable,
+                runtime_python,
                 "-m",
                 "bdd_framework",
                 "--config",
                 str(config_path),
                 "pipeline",
             ],
-            cwd=PROJECT_ROOT,
+            cwd=workspace,
+            env=command_env,
             check=False,
             capture_output=True,
             text=True,
@@ -197,14 +222,42 @@ paths:
             in compiled.read_text(encoding="utf-8")
         )
         quality_dir = report_root / "quality-coverage"
-        trace_path = quality_dir / "requirement_execution_trace_matrix.csv"
+        latest = yaml.safe_load((quality_dir / "latest-run.yaml").read_text(encoding="utf-8"))
+        run_id = latest["run_id"]
+        assert run_id.startswith("run-")
+        run_report_dir = quality_dir / "runs" / run_id
+        trace_path = run_report_dir / "requirement_execution_trace_matrix.csv"
         with trace_path.open(encoding="utf-8") as file:
             rows = list(csv.DictReader(file))
         assert rows[0]["scenario_id"] == "SCN-PING-001"
         assert rows[0]["binding_status"] == "confirmed"
         assert rows[0]["execution_status"] == "passed"
-        assert (quality_dir / "unified_quality_report.md").exists()
+        assert rows[0]["scenario_instance_id"] == "SCN-PING-001"
+        assert rows[0]["scenario_final_status"] == "passed"
+        assert (run_report_dir / "unified_quality_report.md").exists()
+        assert (runtime_root / "runs" / run_id / "behave_execution_summary.yaml").exists()
+        execution_pointer = yaml.safe_load((runtime_root / "latest-execution.yaml").read_text(encoding="utf-8"))
+        assert execution_pointer["run_id"] == run_id
         assert not (runtime_root / "allure-results").exists()
+
+        standalone_report = subprocess.run(
+            [
+                runtime_python,
+                "-m",
+                "bdd_framework",
+                "--config",
+                str(config_path),
+                "report",
+                "--run-id",
+                run_id,
+            ],
+            cwd=workspace,
+            env=command_env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert standalone_report.returncode == 0, standalone_report.stdout + standalone_report.stderr
     finally:
         server.shutdown()
         server.server_close()

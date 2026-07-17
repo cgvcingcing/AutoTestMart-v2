@@ -14,10 +14,33 @@ from bdd_framework.behave_support import install_behave_support
 from bdd_framework.cli import main
 from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.openapi.runtime import OpenApiRuntimeValidationError, validate_execution
-from bdd_framework.runtime.http import ApiCaseRunner, ApiExecutionError, _build_session, _request_arguments
+from bdd_framework.runtime.http import (
+    ApiCaseRunner,
+    ApiExecutionError,
+    _build_session,
+    _prepare_file_value,
+    _prepare_request_config,
+    _request_arguments,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_multipart_request_lets_requests_generate_content_type_boundary():
+    prepared = _prepare_request_config(
+        {
+            "method": "POST",
+            "url": "https://example.test/upload",
+            "headers": {"Content-Type": "multipart/form-data", "X-Tenant": "demo"},
+            "files": {"file": ("fixture.xlsx", b"PK")},
+        },
+        {"headers": {"Authorization": "Bearer secret"}},
+        {},
+    )
+
+    assert prepared["headers"] == {"Authorization": "Bearer secret", "X-Tenant": "demo"}
+    assert prepared["files"] == {"file": ("fixture.xlsx", b"PK")}
 
 
 def test_openapi_core_validates_request_and_response_for_exact_operation(workspace_factory):
@@ -43,7 +66,7 @@ paths:
                 required: [id]
                 properties:
                   id: {type: string}
-"""
+""",
     )
     identity = build_operation_index()[0].identity
     valid = _response("http://127.0.0.1:9/items/item-1", 200, b'{"id":"item-1"}')
@@ -53,6 +76,70 @@ paths:
     invalid = _response("http://127.0.0.1:9/items/item-1", 200, b'{"id":1}')
     with pytest.raises(OpenApiRuntimeValidationError, match="OpenAPI operation 校验失败"):
         validate_execution(identity, invalid)
+
+
+def test_runtime_validation_normalizes_java_generator_placeholder_schemas(workspace_factory):
+    workspace_factory(
+        openapi="""openapi: 3.0.3
+info: {title: Runtime placeholders, version: 1.0.0}
+paths:
+  /calculate:
+    post:
+      operationId: calculate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                evaluateTime: {$ref: '#/components/schemas/Instant'}
+                payload:
+                  type: object
+                  additionalProperties: {$ref: '#/components/schemas/Object'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: {type: string}
+                  data: {$ref: '#/components/schemas/T'}
+components:
+  schemas:
+    Instant:
+      type: object
+      externalDocs: {description: external package, url: java.time}
+    Object:
+      type: object
+      externalDocs: {description: external package, url: java.lang}
+    T:
+      type: object
+      externalDocs: {description: external package, url: ''}
+""",
+        openapi_compatibility={
+            "spring_generated": "disabled",
+            "java_generator_placeholders": True,
+            "nullable_properties": [],
+        },
+    )
+    identity = build_operation_index()[0].identity
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = "application/json"
+    response._content = b'{"code":"SUCCESS","data":null}'
+    response.request = requests.Request(
+        "POST",
+        "http://127.0.0.1:9/calculate",
+        json={
+            "evaluateTime": "2030-01-01T11:00:00Z",
+            "payload": {"items": [{"itemCode": "SKU-001"}]},
+        },
+    ).prepare()
+
+    validate_execution(identity, response)
 
 
 def test_requests_transport_uses_retry_pool_proxy_timeout_and_tls_policy():
@@ -101,6 +188,49 @@ def test_requests_transport_uses_retry_pool_proxy_timeout_and_tls_policy():
     assert arguments["timeout"] == (2.0, 9.0)
     assert arguments["verify"] == "/external/ca.pem"
     assert arguments["cert"] == ("/external/client.pem", "/external/client.key")
+
+
+def test_prepare_file_value_reads_explicit_absolute_path(tmp_path):
+    fixture = tmp_path / "fixture.xlsx"
+    fixture.write_bytes(b"xlsx-content")
+
+    prepared = _prepare_file_value(
+        {
+            "path": str(fixture),
+            "filename": "products.xlsx",
+            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        },
+        allowed_roots=(tmp_path,),
+    )
+
+    assert prepared == (
+        "products.xlsx",
+        b"xlsx-content",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def test_prepare_file_value_rejects_relative_or_missing_path(tmp_path):
+    with pytest.raises(ValueError, match="must be absolute"):
+        _prepare_file_value({"path": "fixture.xlsx"}, allowed_roots=(tmp_path,))
+
+    with pytest.raises(ValueError, match="does not exist"):
+        _prepare_file_value({"path": str(tmp_path / "missing.xlsx")}, allowed_roots=(tmp_path,))
+
+
+def test_prepare_file_value_rejects_workspace_escape_and_symlink(tmp_path):
+    allowed = tmp_path / "input"
+    allowed.mkdir()
+    outside = tmp_path / "private.txt"
+    outside.write_text("secret", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="允许范围"):
+        _prepare_file_value({"path": str(outside)}, allowed_roots=(allowed,))
+
+    link = allowed / "linked.txt"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="允许范围"):
+        _prepare_file_value({"path": str(link)}, allowed_roots=(allowed,))
 
 
 def test_api_case_runner_closes_owned_session_but_not_borrowed_session(workspace_factory, monkeypatch):
@@ -163,6 +293,53 @@ def test_api_case_runner_redacts_transport_error_and_suppresses_sensitive_cause(
     assert "api-password" not in message
     assert "secret" not in message
     assert raised.value.__cause__ is None
+    runner.close()
+
+
+def test_api_case_runner_renders_runtime_templates_inside_dataset_values(
+    workspace_factory,
+    monkeypatch,
+):
+    workspace_factory()
+    runner = ApiCaseRunner(runtime_params={"runEpochSeconds": 1783900800})
+    monkeypatch.setattr(
+        "bdd_framework.runtime.http.get_case",
+        lambda case_id, workspace: {
+            "openapi": {
+                "source_id": "fixture-source",
+                "operation_id": "calculate",
+                "method": "POST",
+                "path": "/calculate",
+            },
+            "request": {
+                "method": "POST",
+                "url": "https://example.test/calculate",
+                "json": {"evaluateTime": "{{ evaluateTime }}"},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "bdd_framework.runtime.http.get_dataset_for_case",
+        lambda dataset_id, case, workspace: {
+            "evaluateTime": "{{ (runEpochSeconds + 900) | utc_iso8601 }}",
+        },
+    )
+    captured = {}
+
+    def request(**kwargs):
+        captured.update(kwargs)
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "application/json"
+        response._content = b'{"code":"SUCCESS"}'
+        response.request = requests.Request("POST", kwargs["url"], json=kwargs["json"]).prepare()
+        return response
+
+    monkeypatch.setattr(runner.session, "request", request)
+
+    runner.run("api.calculate", "api.calculate.positive", 1)
+
+    assert captured["json"] == {"evaluateTime": "2026-07-13T00:15:00Z"}
     runner.close()
 
 

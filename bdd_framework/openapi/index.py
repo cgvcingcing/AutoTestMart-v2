@@ -246,13 +246,13 @@ def _extract_request(
 def _extract_response(operation: dict[str, Any], spec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     responses = operation.get("responses", {}) or {}
     for code in _ordered_response_codes(responses):
-        response = _resolve_object(responses.get(code, {}) or {}, spec)
+        response = responses.get(code, {}) or {}
         content = response.get("content", {}) if isinstance(response, dict) else {}
         if not isinstance(content, dict) or not content:
             continue
         media_type = _preferred_media_type(content)
         schema = content.get(media_type, {}).get("schema", {}) if media_type else {}
-        return media_type, resolve_schema(schema, spec)
+        return media_type, dict(schema) if isinstance(schema, dict) else {}
     return "", {}
 
 
@@ -286,12 +286,16 @@ def resolve_schema(
     schema: dict[str, Any],
     spec: dict[str, Any],
     _ref_stack: frozenset[str] | None = None,
+    *,
+    _truncate_recursive_refs: bool = False,
 ) -> dict[str, Any]:
     """Resolve the intentionally limited schema subset used for scaffold generation.
 
     Runtime request/response validation remains delegated to openapi-core. Generation
     supports local JSON Pointer references and deterministic ``allOf`` object merging;
     ambiguous or external composition fails explicitly instead of being guessed.
+    Response indexing may retain a repeated local ``$ref`` as a recursion boundary;
+    request scaffold generation remains strict so unresolved input shapes fail fast.
     """
     if not isinstance(schema, dict):
         return {}
@@ -301,6 +305,8 @@ def resolve_schema(
         if not ref.startswith("#/"):
             raise OpenApiGenerationSchemaError(f"生成阶段不支持外部 $ref：{ref}")
         if ref in ref_stack:
+            if _truncate_recursive_refs:
+                return {"$ref": ref}
             chain = " -> ".join([*sorted(ref_stack), ref])
             raise OpenApiGenerationSchemaError(f"生成阶段检测到循环 $ref：{chain}")
         ref_stack = ref_stack | {ref}
@@ -317,18 +323,38 @@ def resolve_schema(
     if not isinstance(all_of, list) or any(not isinstance(component, dict) for component in all_of):
         raise OpenApiGenerationSchemaError("生成阶段要求 allOf 为对象数组")
     for component in all_of:
-        result = _merge_generation_schema(result, resolve_schema(component, spec, ref_stack))
+        result = _merge_generation_schema(
+            result,
+            resolve_schema(
+                component,
+                spec,
+                ref_stack,
+                _truncate_recursive_refs=_truncate_recursive_refs,
+            ),
+        )
     result = _merge_generation_schema(
         result,
         {key: value for key, value in resolved.items() if key != "allOf"},
     )
     if isinstance(result.get("properties"), dict):
         result["properties"] = {
-            name: resolve_schema(value, spec, ref_stack) if isinstance(value, dict) else value
+            name: resolve_schema(
+                value,
+                spec,
+                ref_stack,
+                _truncate_recursive_refs=_truncate_recursive_refs,
+            )
+            if isinstance(value, dict)
+            else value
             for name, value in result["properties"].items()
         }
     if isinstance(result.get("items"), dict):
-        result["items"] = resolve_schema(result["items"], spec, ref_stack)
+        result["items"] = resolve_schema(
+            result["items"],
+            spec,
+            ref_stack,
+            _truncate_recursive_refs=_truncate_recursive_refs,
+        )
     return result
 
 

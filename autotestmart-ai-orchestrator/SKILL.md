@@ -23,6 +23,8 @@ description: 在 AutoTestMart 项目中编排从外置需求材料和 OpenAPI �
    autotestmart --config /absolute/path/ai-bdd.yaml ai status --json-output
    ```
 
+   `ai init` 显式刷新并原子持久化门禁；`ai status` 只读现有状态，不展开无关 secret、不更新 `updated_at`。尚未初始化时不得用 `status` 隐式创建会话。
+
 5. 根据当前门禁继续，不得绕过未通过门禁直接调用正式执行。
 
 ## 交互规则
@@ -30,11 +32,11 @@ description: 在 AutoTestMart 项目中编排从外置需求材料和 OpenAPI �
 - 主动读取 `input` 中的需求材料和 OpenAPI，不要求测试人员重复粘贴已提供内容。
 - 将歧义、矛盾、缺失规则、环境和鉴权问题转成清晰问题；等待回答后再完善需求理解。
 - 用户明确确认需求理解后，记录 G1；用户明确确认设计态用例后，记录 G2。沉默、未回复和 AI 自评不构成人工确认。
-- Binding 只能生成 candidate；必须由测试人员核对 operation identity、Case、Dataset、断言和评审信息后改为 confirmed。
-- 数据修正必须引用需求、OpenAPI example/default/const/enum、命名查询或用户明确回答。记录证据和差异后才能确认 G4。
+- Binding 只能生成 candidate；测试人员核对 operation identity、Case、Dataset、断言、effect 和评审信息，填写 operations 后必须通过 `binding approve` 生成当前内容的 `reviewed_fingerprint`，不得手填 confirmed 指纹。
+- 数据修正必须引用需求、OpenAPI example/default/const/enum、命名查询或用户明确回答，并为每个 `evidence_required_fields` 条目写入结构化 evidence；记录证据和差异后才能确认 G4。
 - 数据库写入或其他副作用存在时必须单独确认 G6。
 - 执行失败后先读取外置报告和证据，记录根因与受控修改，再重试；达到 G8 上限立即停止并向用户报告。
 
 ## 完成条件
 
-只有 G9 为 `passed` 才能宣称闭环完成。最终向测试人员汇总：确认过的范围、执行环境、场景/通过/失败数量、未自动化项、失败迭代、报告绝对路径和仍需人工处理的问题。
+只有 G9 为 `passed` 才能宣称闭环完成。最终向测试人员汇总：确认过的范围、执行环境、`run_id`、Scenario ID 覆盖、互斥的 Scenario Instance 通过/失败数量、未自动化项、失败迭代、run 隔离报告绝对路径和仍需人工处理的问题。

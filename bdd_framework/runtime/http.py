@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 import re
 from typing import Any
 from urllib.parse import quote
@@ -12,7 +13,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from bdd_framework.config.redaction import redact_data
-from bdd_framework.config.workspace import WorkspaceConfig, load_workspace_config
+from bdd_framework.config.workspace import WorkspaceConfig, ensure_within, load_workspace_config
 from bdd_framework.runtime.cases import get_case, get_dataset_for_case
 from bdd_framework.domain import OpenApiOperationIdentity
 from bdd_framework.runtime.templates import render_value
@@ -112,10 +113,17 @@ class ApiCaseRunner:
             ) from None
 
         env = self.workspace.environment()
-        variables = {**env, **dataset, **self.runtime_params}
+        dataset_variables = {**env, **dataset, **self.runtime_params}
         try:
+            rendered_dataset = render_value(dataset, dataset_variables)
+            variables = {**env, **rendered_dataset, **self.runtime_params}
             request_config = render_value(case["request"], variables)
-            request_config = _prepare_request_config(request_config, env, variables)
+            request_config = _prepare_request_config(
+                request_config,
+                env,
+                variables,
+                file_roots=(self.workspace.input_root,),
+            )
             if not str(request_config.get("method", "")).strip():
                 raise ValueError("request.method 必填")
         except Exception as exc:
@@ -192,22 +200,52 @@ def _request_arguments(request_config: dict[str, Any], transport: dict[str, Any]
     return arguments
 
 
-def _prepare_request_config(request_config: dict[str, Any], env: dict[str, Any], variables: dict[str, Any]) -> dict[str, Any]:
+def _prepare_request_config(
+    request_config: dict[str, Any],
+    env: dict[str, Any],
+    variables: dict[str, Any],
+    *,
+    file_roots: tuple[Path, ...] = (),
+) -> dict[str, Any]:
     prepared = dict(request_config)
     prepared["url"] = _replace_path_params(str(prepared["url"]), prepared.pop("path_params", {}) or {}, variables)
     headers = {**(env.get("headers", {}) or {}), **(prepared.get("headers", {}) or {})}
     if headers:
         prepared["headers"] = headers
     if prepared.get("files"):
-        prepared["files"] = {name: _prepare_file_value(value) for name, value in prepared["files"].items()}
+        headers = dict(prepared.get("headers", {}) or {})
+        for name in list(headers):
+            if name.lower() == "content-type" and str(headers[name]).lower().startswith("multipart/form-data"):
+                headers.pop(name)
+        if headers:
+            prepared["headers"] = headers
+        else:
+            prepared.pop("headers", None)
+        prepared["files"] = {
+            name: _prepare_file_value(value, allowed_roots=file_roots)
+            for name, value in prepared["files"].items()
+        }
     return prepared
 
 
-def _prepare_file_value(value: Any) -> Any:
+def _prepare_file_value(value: Any, *, allowed_roots: tuple[Path, ...] = ()) -> Any:
     if not isinstance(value, dict):
         return value
-    filename = str(value.get("filename", "upload.bin"))
-    content = value.get("content", "")
+    path_value = value.get("path")
+    if path_value is not None:
+        if not allowed_roots:
+            raise ValueError("multipart file paths require an explicit allowed root")
+        path = Path(str(path_value)).expanduser()
+        if not path.is_absolute():
+            raise ValueError("multipart file path must be absolute")
+        path = ensure_within(path, allowed_roots)
+        if not path.is_file():
+            raise ValueError(f"multipart file does not exist: {path}")
+        filename = str(value.get("filename") or path.name)
+        content = path.read_bytes()
+    else:
+        filename = str(value.get("filename", "upload.bin"))
+        content = value.get("content", "")
     content_type = value.get("content_type")
     return (filename, content, content_type) if content_type else (filename, content)
 

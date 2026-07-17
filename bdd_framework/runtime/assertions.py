@@ -1,6 +1,7 @@
 """Shared explicit assertion helpers for API and database results."""
 
 from operator import eq, ge, gt, le, lt, ne
+import json
 from typing import Any, Callable
 
 from bdd_framework.runtime.extraction import extract_one
@@ -49,13 +50,13 @@ def assert_jsonpath_equals(result: dict[str, Any], expression: str, expected: st
 
 
 def normalize_expected(value: str) -> Any:
-    lowered = value.lower()
-    if lowered == "true":
-        return True
-    if lowered == "false":
-        return False
-    if lowered == "none" or lowered == "null":
-        return None
-    if value.isdigit():
-        return int(value)
-    return value
+    """Parse an explicit JSON scalar while preserving ordinary strings."""
+    candidate = value.strip()
+    lowered = candidate.lower()
+    if lowered in {"true", "false", "null"}:
+        candidate = lowered
+    try:
+        parsed = json.loads(candidate)
+    except (json.JSONDecodeError, TypeError):
+        return value
+    return parsed if not isinstance(parsed, (dict, list)) else value

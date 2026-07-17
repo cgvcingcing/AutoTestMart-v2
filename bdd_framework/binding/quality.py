@@ -28,6 +28,9 @@ def build_binding_trace_rows(binding_dir: Path, execution_summary_path: Path) ->
                     row.update(_operation_fields(binding, expanded_operation, index))
                     if example_index is not None:
                         row["example_index"] = example_index + 1
+                        row["scenario_instance_id"] = (
+                            f"{row['scenario_id']}#example-{example_index + 1:03d}"
+                        )
                     matched = _match_executions(
                         executions,
                         row,
@@ -76,6 +79,8 @@ def _base_row(binding_path: Path, binding: dict[str, Any], document: dict[str, A
     return {
         "requirement_id": ",".join((binding.get("requirement", {}) or {}).get("requirement_ids", [])),
         "scenario_id": scenario.get("scenario_id", ""),
+        "scenario_instance_id": scenario.get("scenario_id", ""),
+        "example_index": "",
         "design_feature_file": scenario.get("source_file") or document.get("source_feature", ""),
         "feature_file": scenario.get("source_file") or document.get("source_feature", ""),
         "scenario_name": scenario.get("name", ""),
@@ -95,6 +100,7 @@ def _base_row(binding_path: Path, binding: dict[str, Any], document: dict[str, A
         "case_id": "",
         "dataset_id": "",
         "execution_status": execution_status,
+        "scenario_final_status": execution_status,
         "expected_result": "",
         "actual_result": "待 E2E 接入" if scope == "e2e_pending" else "未执行",
         "assertion_result": assertion_result,
@@ -104,6 +110,7 @@ def _base_row(binding_path: Path, binding: dict[str, Any], document: dict[str, A
         "quality_coverage": f"scope={scope}; binding={status}",
         "http_status_code": "",
         "execution_id": "",
+        "run_id": "",
         "framework_version": document.get("framework_version", ""),
         "schema_version": document.get("schema_version", document.get("version", "")),
         "id": scenario.get("scenario_id", ""),
@@ -151,9 +158,12 @@ def _load_executions(path: Path) -> list[dict[str, Any]]:
 def _match_executions(executions: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, Any]]:
     def matches(item: dict[str, Any]) -> bool:
         identity = item.get("operation", {}) or {}
+        row_instance = str(row.get("scenario_instance_id") or row.get("scenario_id") or "")
+        item_instance = str(item.get("scenario_instance_id") or item.get("scenario_id") or "")
         return (
             bool(row.get("scenario_id"))
             and str(item.get("scenario_id", "")) == str(row["scenario_id"])
+            and item_instance == row_instance
             and int(item.get("operation_sequence", 0) or 0) == int(row.get("operation_sequence", 0) or 0)
             and item.get("case_id") == row.get("case_id")
             and (not row.get("dataset_id") or item.get("dataset_id") == row.get("dataset_id"))
@@ -181,6 +191,7 @@ def _merge_execution(row: dict[str, Any], executions: list[dict[str, Any]]) -> N
     row["dataset_id"] = _join_unique(item.get("dataset_id") for item in executions) or row.get("dataset_id", "")
     row["http_status_code"] = _join_unique(item.get("http_status_code") for item in executions)
     row["execution_id"] = _join_unique(item.get("execution_id") for item in executions)
+    row["run_id"] = _join_unique(item.get("run_id") for item in executions)
     row["framework_version"] = _join_unique(item.get("framework_version") for item in executions) or row.get("framework_version", "")
     row["actual_result"] = _join_unique(
         f"HTTP {item.get('http_status_code')}; scenario {status}"

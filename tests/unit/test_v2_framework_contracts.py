@@ -6,7 +6,7 @@ import pytest
 from openapi_spec_validator.validation.exceptions import DuplicateOperationIDError
 
 from bdd_framework.binding.quality import build_binding_trace_rows
-from bdd_framework.domain import ExecutionRecord
+from bdd_framework.domain import ExecutionRecord, seal_binding_payload
 from bdd_framework.bdd.compiler import BindingCompilationError, compile_bindings
 from bdd_framework.openapi.generator import generate_from_openapi
 from bdd_framework.openapi.index import build_operation_index
@@ -180,6 +180,7 @@ def test_same_case_with_two_datasets_keeps_execution_sequences_isolated(workspac
                 ExecutionRecord(
                     execution_id="execution-one",
                     scenario_id="SCN-STRICT-001",
+                    scenario_instance_id="SCN-STRICT-001",
                     operation_sequence=1,
                     operation=case["openapi"],
                     case_id=artifact.case_id,
@@ -191,6 +192,7 @@ def test_same_case_with_two_datasets_keeps_execution_sequences_isolated(workspac
                 ExecutionRecord(
                     execution_id="execution-two",
                     scenario_id="SCN-STRICT-001",
+                    scenario_instance_id="SCN-STRICT-001",
                     operation_sequence=2,
                     operation=case["openapi"],
                     case_id=artifact.case_id,
@@ -256,6 +258,23 @@ def test_official_gherkin_parser_preserves_rule_background_docstring_and_table(t
 def _write_confirmed_binding(roots: dict[str, Path], operations: list[dict]) -> None:
     binding_dir = roots["generated"] / "bindings"
     binding_dir.mkdir(parents=True, exist_ok=True)
+    binding = {
+        "requirement": {"requirement_ids": ["REQ-STRICT"]},
+        "scenario": {
+            "scenario_id": "SCN-STRICT-001",
+            "name": "strict identity",
+            "source_file": "strict.feature",
+        },
+        "automation_scope": "api",
+        "binding_status": "candidate",
+        "operations": operations,
+    }
+    sealed = seal_binding_payload(
+        binding,
+        reviewer="reviewer",
+        confirmed_at="2026-07-13",
+        notes="identity reviewed",
+    )
     dump_yaml(
         binding_dir / "strict.bindings.yaml",
         {
@@ -263,23 +282,7 @@ def _write_confirmed_binding(roots: dict[str, Path], operations: list[dict]) -> 
             "schema_version": "2.0",
             "framework_version": "2.0.0",
             "source_feature": "strict.feature",
-            "bindings": [
-                {
-                    "scenario": {
-                        "scenario_id": "SCN-STRICT-001",
-                        "name": "strict identity",
-                        "source_file": "strict.feature",
-                    },
-                    "automation_scope": "api",
-                    "binding_status": "confirmed",
-                    "operations": operations,
-                    "review": {
-                        "confirmed_by": "reviewer",
-                        "confirmed_at": "2026-07-13",
-                        "notes": "identity reviewed",
-                    },
-                }
-            ],
+            "bindings": [sealed],
         },
     )
 

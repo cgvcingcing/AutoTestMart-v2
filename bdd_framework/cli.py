@@ -19,6 +19,7 @@ from bdd_framework.orchestration import (
     approve_gate,
     initialize_orchestration,
     load_orchestration_state,
+    refresh_orchestration_state,
     prepare_execution_assets,
     record_failure_analysis,
     run_gated_pipeline,
@@ -26,9 +27,10 @@ from bdd_framework.orchestration import (
 from bdd_framework.application.pipeline import run_pipeline
 from bdd_framework.application.report_service import generate_quality_reports
 from bdd_framework.binding.generator import generate_bindings
-from bdd_framework.binding.repository import load_binding_documents
+from bdd_framework.binding.repository import approve_binding, load_binding_documents
 from bdd_framework.config.workspace import (
     WorkspaceConfig,
+    WorkspaceConfigError,
     configure_workspace,
     export_config_schema,
     load_workspace_config,
@@ -49,6 +51,19 @@ def _with_workspace(function):
         config = ctx.find_root().obj.get("config")
         workspace = _configure(str(config) if config else None)
         ctx.obj["workspace"] = workspace
+        return function(*args, workspace=workspace, **kwargs)
+
+    return wrapped
+
+
+def _with_read_only_workspace(function):
+    """Load configuration without secret expansion or managed-root creation."""
+    @click.pass_context
+    @wraps(function)
+    def wrapped(ctx: click.Context, *args, **kwargs):
+        config = ctx.find_root().obj.get("config")
+        configure_workspace(str(config) if config else None)
+        workspace = load_workspace_config(read_only=True)
         return function(*args, workspace=workspace, **kwargs)
 
     return wrapped
@@ -96,14 +111,26 @@ def ai_init_command(reset: bool, workspace: WorkspaceConfig) -> None:
 
 @ai_group.command("status")
 @click.option("--json-output", is_flag=True, help="Emit machine-readable JSON.")
-@_with_workspace
+@_with_read_only_workspace
 def ai_status_command(json_output: bool, workspace: WorkspaceConfig) -> None:
-    state = load_orchestration_state(workspace)
+    try:
+        state = load_orchestration_state(workspace)
+    except WorkspaceConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
     if json_output:
         click.echo(json.dumps(state.model_dump(mode="json"), ensure_ascii=False, indent=2))
     else:
         click.echo(f"AI orchestration session: {state.session_id}")
         _emit_gate_status(state)
+
+
+@ai_group.command("refresh")
+@_with_workspace
+def ai_refresh_command(workspace: WorkspaceConfig) -> None:
+    """Explicitly refresh derived gate state and persist it atomically."""
+    state = refresh_orchestration_state(workspace)
+    click.echo(f"AI orchestration session refreshed: {state.session_id}")
+    _emit_gate_status(state)
 
 
 @ai_group.command("approve")
@@ -162,7 +189,8 @@ def ai_pipeline_command(tags: str | None, allure: bool, workspace: WorkspaceConf
         emit=click.echo,
     )
     click.echo(
-        f"features: {len(result.feature_paths)}; reports: {len(result.report_paths)}; "
+        f"run: {result.run_id or 'not-started'}; features: {len(result.feature_paths)}; "
+        f"reports: {len(result.report_paths)}; "
         f"G9: {state.gates['G9'].status.value}"
     )
     if result.behave_exit_code:
@@ -203,6 +231,26 @@ def binding_validate(workspace: WorkspaceConfig) -> None:
     click.echo(f"bindings: valid ({len(documents)} documents)")
 
 
+@binding_group.command("approve")
+@click.argument("scenario_id")
+@click.option("--reviewer", required=True)
+@click.option("--note", required=True)
+@_with_workspace
+def binding_approve(
+    scenario_id: str,
+    reviewer: str,
+    note: str,
+    workspace: WorkspaceConfig,
+) -> None:
+    path, _ = approve_binding(
+        workspace.binding_dir(),
+        scenario_id,
+        reviewer=reviewer,
+        note=note,
+    )
+    click.echo(f"binding confirmed: {scenario_id}; {path}")
+
+
 @main.command("generate")
 @click.option("--operation-id")
 @click.option("--source-id")
@@ -241,14 +289,22 @@ def compile_command(allow_unresolved: bool, workspace: WorkspaceConfig) -> None:
 @_with_workspace
 def run_command(tags: str | None, allure: bool, workspace: WorkspaceConfig) -> None:
     result = run_behave(tags=tags, allure=allure, workspace=workspace)
+    click.echo(
+        f"run: {result.run_id or 'not-started'}; "
+        f"execution summary: {result.execution_summary_path or 'not-created'}"
+    )
     if result.exit_code:
         raise SystemExit(result.exit_code)
 
 
 @main.command("report")
+@click.option("--run-id", help="Generate reports for one isolated run.")
+@click.option("--legacy", is_flag=True, help="Read the legacy root-level execution summary.")
 @_with_workspace
-def report_command(workspace: WorkspaceConfig) -> None:
-    paths = generate_quality_reports(workspace)
+def report_command(run_id: str | None, legacy: bool, workspace: WorkspaceConfig) -> None:
+    if run_id and legacy:
+        raise click.ClickException("--run-id 与 --legacy 不能同时使用")
+    paths = generate_quality_reports(workspace, run_id=run_id, legacy=legacy)
     click.echo(f"reports: {len(paths)}")
 
 
@@ -306,7 +362,10 @@ def pipeline_command(
         emit=click.echo,
         workspace=workspace,
     )
-    click.echo(f"features: {len(result.feature_paths)}; reports: {len(result.report_paths)}")
+    click.echo(
+        f"run: {result.run_id or 'not-started'}; features: {len(result.feature_paths)}; "
+        f"reports: {len(result.report_paths)}"
+    )
     if result.behave_exit_code:
         raise SystemExit(result.behave_exit_code)
 
