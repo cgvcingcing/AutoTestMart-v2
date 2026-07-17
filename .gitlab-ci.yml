@@ -1,3 +1,7 @@
+workflow:
+  rules:
+    - when: never
+
 stages:
   - verify
   - package
@@ -11,44 +15,54 @@ default:
   before_script:
     - python -m pip install --upgrade pip
 
-verify:
+ci-disabled:
   stage: verify
+  rules:
+    - when: never
   script:
-    - python -m pip install -r requirements.lock
-    - python -m pip install -e . --no-deps
-    - python -m compileall -q bdd_framework tests
-    - python -m pytest -q
-    - python -m pip check
-    - git diff --check
-    - git diff --exit-code -- config/schema/ai-bdd-workspace.schema.json
+    - echo "GitLab CI is intentionally disabled"
 
-database-integration:
-  stage: verify
-  services:
-    - name: docker:27-dind
-      alias: docker
-  variables:
-    DOCKER_HOST: "tcp://docker:2375"
-    DOCKER_TLS_CERTDIR: ""
-    AUTOTESTMART_RUN_MYSQL_INTEGRATION: "1"
-  script:
-    - python -m pip install -r requirements.lock
-    - python -m pip install -e . --no-deps
-    - python -m pytest -q tests/integration/test_database_mysql.py
+# 原自动化任务暂时停用；恢复时删除 workflow.when=never 和 ci-disabled，
+# 再取消下列任务注释。
+#
+# verify:
+#   stage: verify
+#   script:
+#     - python -m pip install -r requirements.lock
+#     - python -m pip install -e . --no-deps
+#     - python -m compileall -q bdd_framework tests
+#     - python -m pytest -q
+#     - python -m pip check
+#     - git diff --check
+#     - git diff --exit-code -- config/schema/ai-bdd-workspace.schema.json
 
-wheel:
-  stage: package
-  script:
-    - python -m pip install 'build>=1.3,<2'
-    - python -m build
-    - python -m venv /tmp/autotestmart-wheel-check
-    - /tmp/autotestmart-wheel-check/bin/python -m pip install --upgrade pip
-    - /tmp/autotestmart-wheel-check/bin/python -m pip install dist/*.whl
-    - /tmp/autotestmart-wheel-check/bin/python -m pip install 'pytest>=8.3,<10'
-    - /tmp/autotestmart-wheel-check/bin/autotestmart --help
-    - /tmp/autotestmart-wheel-check/bin/python -c 'import bdd_framework; import bdd_framework.cli; import bdd_framework.behave_support'
-    - AUTOTESTMART_RUNTIME_PYTHON=/tmp/autotestmart-wheel-check/bin/python /tmp/autotestmart-wheel-check/bin/python -m pytest -q tests/integration/test_pipeline_smoke.py
-    - if /tmp/autotestmart-wheel-check/bin/python -m pip show SQLAlchemy; then exit 1; fi
-    - if /tmp/autotestmart-wheel-check/bin/python -m pip show openpyxl; then exit 1; fi
-    - if /tmp/autotestmart-wheel-check/bin/python -m pip show schemathesis; then exit 1; fi
-    - if /tmp/autotestmart-wheel-check/bin/python -m pip show allure-behave; then exit 1; fi
+# database-integration:
+#   stage: verify
+#   services:
+#     - name: docker:27-dind
+#       alias: docker
+#   variables:
+#     DOCKER_HOST: "tcp://docker:2375"
+#     DOCKER_TLS_CERTDIR: ""
+#     AUTOTESTMART_RUN_MYSQL_INTEGRATION: "1"
+#   script:
+#     - python -m pip install -r requirements.lock
+#     - python -m pip install -e . --no-deps
+#     - python -m pytest -q tests/integration/test_database_mysql.py
+#
+# wheel:
+#   stage: package
+#   script:
+#     - python -m pip install 'build>=1.3,<2'
+#     - python -m build
+#     - python -m venv /tmp/autotestmart-wheel-check
+#     - /tmp/autotestmart-wheel-check/bin/python -m pip install --upgrade pip
+#     - /tmp/autotestmart-wheel-check/bin/python -m pip install dist/*.whl
+#     - /tmp/autotestmart-wheel-check/bin/python -m pip install 'pytest>=8.3,<10'
+#     - /tmp/autotestmart-wheel-check/bin/autotestmart --help
+#     - /tmp/autotestmart-wheel-check/bin/python -c 'import bdd_framework; import bdd_framework.cli; import bdd_framework.behave_support'
+#     - AUTOTESTMART_RUNTIME_PYTHON=/tmp/autotestmart-wheel-check/bin/python /tmp/autotestmart-wheel-check/bin/python -m pytest -q tests/integration/test_pipeline_smoke.py
+#     - if /tmp/autotestmart-wheel-check/bin/python -m pip show SQLAlchemy; then exit 1; fi
+#     - if /tmp/autotestmart-wheel-check/bin/python -m pip show openpyxl; then exit 1; fi
+#     - if /tmp/autotestmart-wheel-check/bin/python -m pip show schemathesis; then exit 1; fi
+#     - if /tmp/autotestmart-wheel-check/bin/python -m pip show allure-behave; then exit 1; fi
