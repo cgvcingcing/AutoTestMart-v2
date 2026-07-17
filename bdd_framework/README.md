@@ -37,5 +37,6 @@
 
 - `bdd_framework.behave_support` 随 wheel 打包，并通过 `importlib.resources` 安装到外置可执行 Feature 目录。
 - CLI 不从仓库根目录导入运行时实现；正式编排位于应用服务，Click 层只负责参数、输出和退出码。
-- 仓库不保留 `scripts/` 或根 `features/` 兼容层。
+- 仓库不保留平行运行入口或仓库级 Behave 资产层。
+- Workspace 配置只接受 `workspace.root`，所有输入与产物目录由该根固定派生。
 - 配置 JSON Schema 必须通过 `export_config_schema(explicit_path)` 从 Pydantic 模型机械生成。

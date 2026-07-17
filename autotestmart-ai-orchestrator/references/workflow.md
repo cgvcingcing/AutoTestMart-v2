@@ -18,7 +18,7 @@ AI 读取 Skill
 - 执行 `ai init` 显式刷新门禁，再执行只读的 `ai status --json-output`；不得把 status 读取本身当作状态变化证据。
 - 读取 `inputs.raw_requirements`、`inputs.normalized_prd` 和 `inputs.openapi` 指向的外置文件。
 - 输出需求事实、假设、矛盾、缺失项和澄清问题。
-- 把过程记录放在 `<generated_root>/orchestration/`，不得写入框架仓库。
+- 把过程记录放在 `<workspace.root>/generated/orchestration/`，不得写入框架仓库。
 - 用户确认需求理解后执行：
 
   ```bash

@@ -35,11 +35,11 @@ scenario_id
 
 - 仓库只保存框架代码、配置模型与 Schema、通用规则、文档和框架测试。
 - 原始需求、图片、规范化 PRD、设计 Feature、OpenAPI、Binding、Case、Dataset、可执行 Feature、凭据、运行数据、Allure 和质量报告全部外置。
-- 推荐只配置一个仓库外 `workspace.root`，框架派生 `input/generated/runtime/reports`；仍兼容旧四 root 配置，但两种写法不能混用。
+- 配置只接受一个仓库外 `workspace.root`，框架固定派生 `input/generated/runtime/reports`，不存在第二套目录配置模式。
 - `generated/runtime/reports` 在加载正式配置时自动创建；测试人员只需提供 `input` 中的需求材料和 OpenAPI，Codex 在 G2 人工确认后将设计态 Gherkin 写入 `input/bdd-design`。
 - 项目内不得创建 `venv`/`.venv`；Python 环境也必须外置。
 - `tests/` 是框架回归测试，不包含固定业务 fixture；测试通过 `tmp_path` 动态创建临时外置工作区。
-- 仓库不保留根 `features/` 或 `scripts/`；正式 Behave hooks/steps 随 `bdd_framework` wheel 打包，`autotestmart` Click CLI 是唯一正式入口。
+- 正式 Behave hooks/steps 随 `bdd_framework` wheel 打包，`autotestmart` Click CLI 是唯一正式入口，仓库不保留平行入口。
 
 ## 技术基线
 
@@ -87,7 +87,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 ```
 
 生产安装可从构建出的 wheel 安装。依赖事实源是 `pyproject.toml`；`requirements.lock` 由 pip-tools 针对 `dev` extra 生成，不包含单独按需安装的 `ai` extra。
-仓库 CI 先按 `requirements.lock` 安装开发依赖，再以 `--no-deps` 安装当前源码，避免 CI 每次动态解析不同依赖版本。
+当前 GitLab CI workflow 已整体停用；合并或推送不会创建 Pipeline。恢复自动校验前必须先经过项目授权，并保持 `requirements.lock` 与 `pyproject.toml` 一致。
 
 ## 配置
 
@@ -109,7 +109,7 @@ workspace:
   root: /absolute/path/to/autotestmart-workspace
 ```
 
-框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`。旧四 root 配置继续兼容。
+框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`；其他 workspace 路径字段会被严格拒绝。
 
 ## 权威 CLI
 

@@ -32,18 +32,11 @@ class WorkspaceConfig:
         self.config_path = config_path
         self.model = model
         base = config_path.parent
-        if model.workspace.root is not None:
-            self.workspace_root = _resolve_root(model.workspace.root, base)
-            self.input_root = self.workspace_root / "input"
-            self.generated_root = self.workspace_root / "generated"
-            self.runtime_root = self.workspace_root / "runtime"
-            self.report_root = self.workspace_root / "reports"
-        else:
-            self.workspace_root = None
-            self.input_root = _resolve_root(_required_root(model.workspace.input_root), base)
-            self.generated_root = _resolve_root(_required_root(model.workspace.generated_root), base)
-            self.runtime_root = _resolve_root(_required_root(model.workspace.runtime_root), base)
-            self.report_root = _resolve_root(_required_root(model.workspace.report_root), base)
+        self.workspace_root = _resolve_root(model.workspace.root, base)
+        self.input_root = self.workspace_root / "input"
+        self.generated_root = self.workspace_root / "generated"
+        self.runtime_root = self.workspace_root / "runtime"
+        self.report_root = self.workspace_root / "reports"
 
     def input_paths(self, key: str) -> list[Path]:
         values = getattr(self.model.inputs, key, None)
@@ -308,12 +301,6 @@ def _active_config_path() -> Path:
 def _resolve_root(value: str, base: Path) -> Path:
     path = Path(value).expanduser()
     return path.resolve() if path.is_absolute() else (base / path).resolve()
-
-
-def _required_root(value: str | None) -> str:
-    if value is None:  # guarded by WorkspaceRoots; keeps the resolver contract explicit
-        raise WorkspaceConfigError("workspace 四 root 配置不完整")
-    return value
 
 
 def _validate_root_isolation(config: WorkspaceConfig) -> None:

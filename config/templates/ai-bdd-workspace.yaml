@@ -51,7 +51,7 @@ transport:
     statuses: [429, 502, 503, 504]
   tls:
     verify: true
-    # 以下路径启用后均相对于 workspace.input_root 解析。
+    # 以下路径启用后均相对于 <workspace.root>/input 解析。
     # ca_bundle: certificates/ca.pem
     # client_cert: certificates/client.pem
     # client_key: certificates/client.key
@@ -153,7 +153,7 @@ databases:
     max_rows: 1000
     evidence_max_rows: 20
 
-# 数据源路径相对于 workspace.input_root 解析；本仓库不保存业务数据。
+# 数据源路径相对于 <workspace.root>/input 解析；本仓库不保存业务数据。
 data_sources: []
 # 配置结构示意：
 # data_sources:

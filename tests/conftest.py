@@ -47,7 +47,7 @@ def workspace_factory(tmp_path: Path, monkeypatch) -> Callable[..., dict[str, Pa
         workspace = tmp_path / "external-workspace"
         roots = {
             "workspace": workspace,
-            "inputs": workspace / "inputs",
+            "inputs": workspace / "input",
             "generated": workspace / "generated",
             "runtime": workspace / "runtime",
             "reports": workspace / "reports",
@@ -64,12 +64,7 @@ def workspace_factory(tmp_path: Path, monkeypatch) -> Callable[..., dict[str, Pa
             yaml.safe_dump(
                 {
                     "version": "2.0",
-                    "workspace": {
-                        "input_root": str(roots["inputs"]),
-                        "generated_root": str(roots["generated"]),
-                        "runtime_root": str(roots["runtime"]),
-                        "report_root": str(roots["reports"]),
-                    },
+                    "workspace": {"root": str(workspace)},
                     "inputs": inputs or {"openapi": ["openapi"], "bdd_design": ["bdd-design"]},
                     "outputs": outputs
                     or {

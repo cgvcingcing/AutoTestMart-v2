@@ -300,12 +300,9 @@ def run_command(tags: str | None, allure: bool, workspace: WorkspaceConfig) -> N
 
 @main.command("report")
 @click.option("--run-id", help="Generate reports for one isolated run.")
-@click.option("--legacy", is_flag=True, help="Read the legacy root-level execution summary.")
 @_with_workspace
-def report_command(run_id: str | None, legacy: bool, workspace: WorkspaceConfig) -> None:
-    if run_id and legacy:
-        raise click.ClickException("--run-id 与 --legacy 不能同时使用")
-    paths = generate_quality_reports(workspace, run_id=run_id, legacy=legacy)
+def report_command(run_id: str | None, workspace: WorkspaceConfig) -> None:
+    paths = generate_quality_reports(workspace, run_id=run_id)
     click.echo(f"reports: {len(paths)}")
 
 

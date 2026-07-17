@@ -1,12 +1,12 @@
 # AutoTestMart-v2 项目进度与任务管控表
 
-状态基线：2026-07-16。
+状态基线：2026-07-17。
 
 ## 已完成
 
 | 项目 | 状态 | 验收口径 |
 | --- | --- | --- |
-| 外置工作区 v2 | 完成 | 支持单一 `workspace.root` 自动派生四 root，并兼容旧四 root 配置；配置和正式资产禁止位于仓库内 |
+| 外置工作区 v2 | 完成 | 只接受单一 `workspace.root` 并固定派生四个目录；配置和正式资产禁止位于仓库内 |
 | Pydantic 领域契约 | 完成 | Binding、Case、Dataset、Execution 使用 v2 strict models |
 | OpenAPI 索引 | 完成 | openapi-spec-validator、稳定 source_id、完整 operation identity |
 | OpenAPI 资产生成 | 完成 | `$ref`、保守 `allOf`、media type、unresolved_fields |
@@ -22,7 +22,7 @@
 | 数据库闭环 | 完成 | 读写 Engine 分离、命名 SELECT/INSERT/UPDATE/DELETE、白名单、环境保护、事务回滚和脱敏证据 |
 | wheel 运行边界 | 完成 | Behave 支持和 Schemathesis 编排位于正式包内 |
 | 依赖治理 | 完成 | PEP 621、pip-tools lock、venv 外置 |
-| 仓库业务资产清理 | 完成 | 仓库不保存需求图、业务 Feature、OpenAPI 样例或固定业务数据 |
+| 单一架构清理 | 完成 | 仓库不保存业务资产、平行入口、重复模块或历史兼容配置；wheel 只包含当前包结构 |
 | 框架测试 | 完成 | pytest 使用 tmp_path 动态生成临时外置工作区 |
 
 ## 持续治理项
@@ -42,7 +42,7 @@
 
 - 新能力优先选择社区成熟框架；没有对应成熟框架时只增加薄领域适配层。
 - 任何新持久化字段必须进入 Pydantic 模型、版本契约、测试和文档。
-- Workspace 和 Binding 当前只接受 2.0；Workspace 2.0 允许 `workspace.root` 或完整四 root 两种互斥写法，不接受版本迁移或其他字段推断。
-- 任何新正式输入或输出必须先定义外置 root 和清理边界。
-- 不得重新引入 `scripts/` 或根 `features/` 并行编排入口。
+- Workspace 和 Binding 当前只接受 2.0；Workspace 2.0 只接受必填 `workspace.root`，不接受版本迁移或其他字段推断。
+- 任何新正式输入或输出必须复用 `workspace.root` 派生目录并定义清理边界。
+- 不得重新引入仓库级平行编排入口或业务运行资产。
 - 进度只以可执行测试、构建和外置工作区证据判定，不以文件数量判定。

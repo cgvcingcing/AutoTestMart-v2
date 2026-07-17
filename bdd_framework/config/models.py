@@ -16,30 +16,7 @@ class ConfigModel(BaseModel):
 
 
 class WorkspaceRoots(ConfigModel):
-    root: str | None = Field(default=None, min_length=1)
-    input_root: str | None = Field(default=None, min_length=1)
-    generated_root: str | None = Field(default=None, min_length=1)
-    runtime_root: str | None = Field(default=None, min_length=1)
-    report_root: str | None = Field(default=None, min_length=1)
-
-    @model_validator(mode="after")
-    def validate_workspace_mode(self) -> "WorkspaceRoots":
-        legacy = {
-            "input_root": self.input_root,
-            "generated_root": self.generated_root,
-            "runtime_root": self.runtime_root,
-            "report_root": self.report_root,
-        }
-        configured_legacy = [name for name, value in legacy.items() if value is not None]
-        if self.root is not None and configured_legacy:
-            raise ValueError("workspace.root 不得与四 root 兼容字段混用")
-        if self.root is None and len(configured_legacy) != len(legacy):
-            missing = [name for name, value in legacy.items() if value is None]
-            raise ValueError(
-                "workspace 必须配置 root，或完整配置 input_root/generated_root/"
-                f"runtime_root/report_root；缺少：{', '.join(missing)}"
-            )
-        return self
+    root: str = Field(min_length=1)
 
 
 class InputConfig(ConfigModel):

@@ -24,7 +24,6 @@ def generate_quality_reports(
     *,
     execution_summary_path: Path | None = None,
     run_id: str | None = None,
-    legacy: bool = False,
 ) -> list[Path]:
     """Generate all binding, execution, coverage, and unified reports."""
     config = workspace or load_workspace_config()
@@ -32,19 +31,11 @@ def generate_quality_reports(
         config,
         execution_summary_path=execution_summary_path,
         run_id=run_id,
-        legacy=legacy,
     )
-    summary = ensure_within(
-        selected_summary,
-        (config.runtime_root, config.report_root),
-    )
+    summary = ensure_within(selected_summary, (config.runtime_root,))
     if not summary.is_file():
         raise FileNotFoundError(f"未发现 Execution summary：{summary}")
-    quality = (
-        config.run_quality_report_dir(selected_run_id)
-        if selected_run_id
-        else config.quality_report_dir()
-    )
+    quality = config.run_quality_report_dir(selected_run_id)
     rows = build_binding_trace_rows(config.binding_dir(), summary)
     debug = build_candidate_debug_rows(config.binding_dir())
     operations = build_operation_index(workspace=config)
@@ -57,18 +48,17 @@ def generate_quality_reports(
         write_unified_report(rows, operations, quality / ArtifactNames.UNIFIED_REPORT),
     ]
     record_generated(paths, "quality_report", cleanup=False, workspace=config)
-    if selected_run_id:
-        latest = config.latest_run_manifest_path()
-        dump_yaml(
-            latest,
-            LatestRunManifest(
-                run_id=selected_run_id,
-                execution_summary=str(summary),
-                report_dir=str(quality),
-                reports=[str(path) for path in paths],
-            ).model_dump(mode="json"),
-        )
-        record_generated([latest], "latest_run_manifest", workspace=config)
+    latest = config.latest_run_manifest_path()
+    dump_yaml(
+        latest,
+        LatestRunManifest(
+            run_id=selected_run_id,
+            execution_summary=str(summary),
+            report_dir=str(quality),
+            reports=[str(path) for path in paths],
+        ).model_dump(mode="json"),
+    )
+    record_generated([latest], "latest_run_manifest", workspace=config)
     return paths
 
 
@@ -77,14 +67,13 @@ def _select_execution(
     *,
     execution_summary_path: Path | None,
     run_id: str | None,
-    legacy: bool,
-) -> tuple[str | None, Path]:
+) -> tuple[str, Path]:
     if execution_summary_path is not None:
+        if not run_id:
+            raise ValueError("显式 execution_summary_path 必须同时提供 run_id")
         return run_id, execution_summary_path
     if run_id:
         return run_id, config.run_evidence_dir(run_id) / ArtifactNames.EXECUTION_SUMMARY
-    if legacy:
-        return None, config.quality_report_dir() / ArtifactNames.EXECUTION_SUMMARY
     manifest = config.latest_execution_manifest_path()
     if not manifest.is_file():
         raise FileNotFoundError("尚无最新执行指针；请先执行 run，或为 report 指定 --run-id")

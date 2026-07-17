@@ -13,7 +13,7 @@ from bdd_framework.config.workspace import WorkspaceConfigError, configure_works
 
 
 def _write_workspace_config(tmp_path: Path) -> tuple[Path, Path, Path]:
-    input_root = tmp_path / "inputs"
+    input_root = tmp_path / "input"
     raw_root = input_root / "raw-requirements"
     openapi_root = input_root / "openapi"
     raw_root.mkdir(parents=True)
@@ -33,12 +33,7 @@ paths: {}
         yaml.safe_dump(
             {
                 "version": "2.0",
-                "workspace": {
-                    "input_root": str(input_root),
-                    "generated_root": str(tmp_path / "generated"),
-                    "runtime_root": str(tmp_path / "runtime"),
-                    "report_root": str(tmp_path / "reports"),
-                },
+                "workspace": {"root": str(tmp_path)},
                 "inputs": {
                     "openapi": ["openapi"],
                     "raw_requirements": ["raw-requirements"],

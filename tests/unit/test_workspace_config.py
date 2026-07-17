@@ -63,13 +63,17 @@ def test_workspace_root_derives_managed_sibling_roots_and_creates_outputs(tmp_pa
     assert config.report_root.is_dir()
 
 
-def test_workspace_root_cannot_mix_with_legacy_roots(workspace_factory):
+@pytest.mark.parametrize(
+    "obsolete_field",
+    ["input_root", "generated_root", "runtime_root", "report_root"],
+)
+def test_obsolete_workspace_root_fields_are_rejected(workspace_factory, obsolete_field):
     roots = workspace_factory()
     data = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
-    data["workspace"]["root"] = str(roots["workspace"])
+    data["workspace"][obsolete_field] = str(roots["workspace"] / obsolete_field)
     roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
 
-    with pytest.raises(WorkspaceConfigError, match="不得与四 root 兼容字段混用"):
+    with pytest.raises(WorkspaceConfigError, match=obsolete_field):
         load_workspace_config()
 
 
@@ -137,20 +141,10 @@ def test_configured_paths_cannot_escape_declared_roots(workspace_factory):
         config.generated_path("cases", "cases")
 
 
-def test_workspace_roots_must_not_overlap(workspace_factory):
+def test_workspace_root_must_stay_outside_repository(workspace_factory):
     roots = workspace_factory()
     data = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
-    data["workspace"]["generated_root"] = str(roots["inputs"] / "generated")
-    roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
-
-    with pytest.raises(WorkspaceConfigError, match="workspace roots 必须彻底隔离"):
-        load_workspace_config()
-
-
-def test_workspace_roots_must_stay_outside_repository(workspace_factory):
-    roots = workspace_factory()
-    data = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
-    data["workspace"]["input_root"] = str(Path(__file__).resolve().parents[2] / "formal-inputs")
+    data["workspace"]["root"] = str(Path(__file__).resolve().parents[2] / "formal-workspace")
     roots["config"].write_text(yaml.safe_dump(data), encoding="utf-8")
 
     with pytest.raises(WorkspaceConfigError, match="正式工作区 input_root 必须位于仓库外"):

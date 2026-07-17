@@ -47,7 +47,7 @@ def test_full_external_pipeline_smoke(tmp_path):
             command_env.pop("PYTHONPATH", None)
         else:
             command_env["PYTHONPATH"] = str(PROJECT_ROOT)
-        input_root = workspace / "inputs"
+        input_root = workspace / "input"
         generated_root = workspace / "generated"
         runtime_root = workspace / "runtime"
         report_root = workspace / "reports"
@@ -102,12 +102,7 @@ paths:
             yaml.safe_dump(
                 {
                     "version": "2.0",
-                    "workspace": {
-                        "input_root": str(input_root),
-                        "generated_root": str(generated_root),
-                        "runtime_root": str(runtime_root),
-                        "report_root": str(report_root),
-                    },
+                    "workspace": {"root": str(workspace)},
                     "inputs": {"openapi": ["openapi"], "bdd_design": ["bdd-design"]},
                     "outputs": {
                         "bdd_design_scaffold": "bdd-design-scaffold",

@@ -3,15 +3,19 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from openapi_spec_validator.validation.exceptions import DuplicateOperationIDError
 
 from bdd_framework.binding.quality import build_binding_trace_rows
+from bdd_framework.application.report_service import generate_quality_reports
+from bdd_framework.config.workspace import load_workspace_config
 from bdd_framework.domain import ExecutionRecord, seal_binding_payload
 from bdd_framework.bdd.compiler import BindingCompilationError, compile_bindings
 from bdd_framework.openapi.generator import generate_from_openapi
 from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.bdd.parser import parse_feature_file
 from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
+from bdd_framework.cli import main
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -25,8 +29,54 @@ def test_repository_contains_no_embedded_business_test_assets():
         "reports/quality_coverage",
         "scripts",
         "test_data",
+        "requirements-bdd.txt",
+        "需求描述文档模板.md",
     ):
         assert not (REPOSITORY_ROOT / relative_path).exists(), relative_path
+
+
+def test_repository_contains_no_obsolete_root_framework_modules():
+    for module in (
+        "ai_pipeline.py",
+        "artifact_config.py",
+        "assertion.py",
+        "case_loader.py",
+        "data_generator.py",
+        "data_resolver.py",
+        "data_sources.py",
+        "env_loader.py",
+        "extractor.py",
+        "openapi_generator.py",
+        "openapi_index.py",
+        "openapi_naming.py",
+        "paths.py",
+        "quality_report.py",
+        "request_runner.py",
+        "scenario_parser.py",
+        "schema_validator.py",
+        "template.py",
+        "trace_matrix.py",
+        "yaml_utils.py",
+    ):
+        assert not (REPOSITORY_ROOT / "bdd_framework" / module).exists(), module
+
+
+def test_report_cli_has_no_legacy_mode():
+    result = CliRunner().invoke(main, ["report", "--help"])
+
+    assert result.exit_code == 0
+    assert "--legacy" not in result.output
+
+
+def test_explicit_execution_summary_requires_run_identity(workspace_factory):
+    roots = workspace_factory()
+    workspace = load_workspace_config()
+
+    with pytest.raises(ValueError, match="必须同时提供 run_id"):
+        generate_quality_reports(
+            workspace,
+            execution_summary_path=roots["runtime"] / "summary.yaml",
+        )
 
 
 def test_duplicate_operation_id_in_one_source_is_rejected(workspace_factory):

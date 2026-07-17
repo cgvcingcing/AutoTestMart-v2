@@ -908,71 +908,14 @@
       "additionalProperties": false,
       "properties": {
         "root": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Root"
-        },
-        "input_root": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Input Root"
-        },
-        "generated_root": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Generated Root"
-        },
-        "runtime_root": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Runtime Root"
-        },
-        "report_root": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Report Root"
+          "minLength": 1,
+          "title": "Root",
+          "type": "string"
         }
       },
+      "required": [
+        "root"
+      ],
       "title": "WorkspaceRoots",
       "type": "object"
     }

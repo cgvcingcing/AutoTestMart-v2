@@ -13,4 +13,4 @@
 | G8 失败迭代 | 自动 | 未超过配置的失败迭代上限，且重试前已记录失败分析 |
 | G9 报告完整性 | 自动 | 正式全量执行成功；run_id、Execution summary、latest-run 和六类 run 隔离报告严格一致；全部目标 Scenario Instance 具备互斥 passed 终态；持久化证据通过脱敏边界 |
 
-门禁证据保存在 `<generated_root>/orchestration/state.yaml`。需求、设计、Binding 内容、数据、预期、副作用集合或写配置变化会使相应人工确认自动失效；带 `--tags` 的部分执行不能通过完整闭环 G9。
+门禁证据保存在 `<workspace.root>/generated/orchestration/state.yaml`。需求、设计、Binding 内容、数据、预期、副作用集合或写配置变化会使相应人工确认自动失效；带 `--tags` 的部分执行不能通过完整闭环 G9。

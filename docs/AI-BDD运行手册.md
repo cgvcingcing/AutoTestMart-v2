@@ -4,7 +4,7 @@
 
 - Python 3.11 或更高版本。
 - Python 虚拟环境位于项目仓库外。
-- 正式配置和 `workspace.root` 位于项目仓库外；旧四 root 配置仍兼容。
+- 正式配置和 `workspace.root` 位于项目仓库外；配置只接受这一种工作区声明方式。
 - OpenAPI、需求、设计 Feature、数据和凭据不进入仓库。
 
 ```bash
@@ -43,7 +43,7 @@ workspace:
   root: /external/autotestmart
 ```
 
-框架自动派生 `input`、`generated`、`runtime` 和 `reports`，后三个目录不存在时自动创建。兼容模式仍可完整配置 `input_root/generated_root/runtime_root/report_root`，但不能与 `workspace.root` 混用；四个兼容 root 仍必须互相隔离。
+框架自动派生 `input`、`generated`、`runtime` 和 `reports`，后三个目录不存在时自动创建。工作区模型严格拒绝其他根目录字段，避免同一项目出现两套物理布局。
 
 测试人员只需在 `input/requirements` 和 `input/openapi` 放入需求材料、接口文档；Codex 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
 
@@ -75,7 +75,7 @@ $ATM --config "$CFG" validate
 $ATM --config "$CFG" prepare
 ```
 
-`validate` 校验 v2 配置、路径边界、OpenAPI 文档和 operation 索引。正式配置加载时会自动创建外置 generated/runtime/report roots，`prepare` 可用于显式初始化。
+`validate` 校验 v2 配置、路径边界、OpenAPI 文档和 operation 索引。正式配置加载时会自动创建外置 `generated/runtime/reports`，`prepare` 可用于显式初始化。
 
 ### 3.2 生成上游设计脚手架
 
@@ -88,7 +88,7 @@ $ATM --config "$CFG" scaffold /external/autotestmart/input/requirements/raw/requ
 - normalized PRD 输入只生成 BDD scaffold。
 - Template provider 只复述输入并生成待填结构，标记 `scaffold: true`、`@template-scaffold` 和 `@unresolved`。
 - 图片、原型图等材料必须先在仓库外经 OCR/AI 转成文本；框架不读取仓库内图片。
-- scaffold 位于 generated root，必须经人工评审后复制或发布到 `inputs.bdd_design` 指向的目录，不能直接执行。
+- scaffold 位于 `<workspace>/generated`，必须经人工评审后复制或发布到 `inputs.bdd_design` 指向的目录，不能直接执行。
 
 ### 3.3 生成 OpenAPI 执行资产
 
@@ -107,7 +107,7 @@ $ATM --config "$CFG" generate --source-id SOURCE --operation-id OPERATION
 - JSON、form-urlencoded、multipart 分别写入对应请求字段。
 - 无显式 `example/default/const/enum` 的被引用请求字段进入 `unresolved_fields`。
 - binary multipart 字段不会在项目中生成固定文件。
-- multipart 文件路径只能指向外置 workspace 的 `input_root`，真实路径和符号链接解析后越界都会阻断；不同 parameter location 的同名字段不会被静默删除。
+- multipart 文件路径只能指向 `<workspace>/input`，真实路径和符号链接解析后越界都会阻断；不同 parameter location 的同名字段不会被静默删除。
 - Case 只保存请求模板和 operation identity，不嵌入响应 Schema。
 
 ### 3.4 生成并确认 Binding
@@ -153,7 +153,7 @@ $ATM --config "$CFG" run --allure
 $ATM --config "$CFG" run --no-allure
 ```
 
-- CLI 从 wheel 内的 `bdd_framework.behave_support` 安装通用 hooks/steps，不依赖仓库根 `features/`。
+- CLI 从 wheel 内的 `bdd_framework.behave_support` 安装通用 hooks/steps，不依赖仓库级运行资产。
 - requests.Session 应用连接池、timeout、Retry、TLS、client certificate、proxy 和 trust_env 策略，并在同一正式 run 的 Scenario 间复用；Scenario 参数仍逐场景隔离。
 - StrictUndefined 在发送请求前阻断缺失模板变量。
 - openapi-core 以外置 OpenAPI 为事实源，对 prepared request 和真实 response 做 operation 级校验；如显式启用兼容规则，则只校验受控转换后的内存副本。
@@ -170,7 +170,6 @@ $ATM --config "$CFG" run --no-allure
 ```bash
 $ATM --config "$CFG" report                 # 使用 runtime/latest-execution.yaml
 $ATM --config "$CFG" report --run-id RUN_ID # 指定隔离 run
-$ATM --config "$CFG" report --legacy        # 仅显式读取旧根目录 summary
 ```
 
 输出包括：
@@ -202,7 +201,7 @@ $ATM --config "$CFG" clean --dry-run
 $ATM --config "$CFG" clean
 ```
 
-只处理 manifest 中登记、位于 generated/runtime/report roots 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 猜测删除；审计保留期结束后应按项目批准的归档/删除流程处置。
+只处理 manifest 中登记、位于 `<workspace>/generated`、`<workspace>/runtime` 或 `<workspace>/reports` 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 猜测删除；审计保留期结束后应按项目批准的归档/删除流程处置。
 
 ## 4. 推荐执行顺序
 
@@ -251,8 +250,7 @@ $ATM --config "$CFG" ai failure-note \
 | --- | --- |
 | 未指定配置 | 使用 `--config` 或 `AI_BDD_CONFIG` |
 | 配置或 root 在仓库内 | 移到仓库外 |
-| `workspace.root` 与四 root 混用 | 二选一；推荐只保留 `workspace.root` |
-| workspace roots 重叠 | 旧兼容配置中拆分四个独立目录 |
+| workspace 出现未声明字段 | 只保留必填的 `workspace.root` |
 | OpenAPI 重复 operationId | 在同一 source 内修正规范；跨 source 使用完整 identity |
 | 无 Scenario ID 或 Scope | 修订设计态 Gherkin |
 | confirmed 失效 | OpenAPI、设计、候选或 examples 已变化；先重新执行 `ai prepare`，再重新评审 Binding 和测试数据 |
@@ -263,4 +261,4 @@ $ATM --config "$CFG" ai failure-note \
 
 ## 6. 入口约束
 
-`autotestmart` Click CLI 是唯一正式入口。仓库不提供 `scripts/` 或根 `features/` 兼容层；正式编排位于包内应用服务，CLI 只承担参数解析、用户输出和退出码转换。
+`autotestmart` Click CLI 是唯一正式入口；正式编排位于包内应用服务，CLI 只承担参数解析、用户输出和退出码转换。仓库不提供平行入口或业务运行资产层。

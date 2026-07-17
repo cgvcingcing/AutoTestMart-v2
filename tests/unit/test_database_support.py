@@ -392,12 +392,7 @@ def test_sql_query_data_source_maps_named_query_rows_to_table():
 
 def test_workspace_model_accepts_safe_database_config_and_sql_query_source():
     model = WorkspaceConfigModel.model_validate({
-        "workspace": {
-            "input_root": "/tmp/input",
-            "generated_root": "/tmp/generated",
-            "runtime_root": "/tmp/runtime",
-            "report_root": "/tmp/report",
-        },
+        "workspace": {"root": "/tmp/workspace"},
         "inputs": {"openapi": "openapi", "database_queries": "database-queries"},
         "environment": {"base_url": "https://example.test"},
         "databases": {"primary": {"dialect": "mysql", "url_env": "AUTOTESTMART_TEST_DB_URL"}},
@@ -417,10 +412,7 @@ def test_workspace_model_accepts_safe_database_config_and_sql_query_source():
 
 def test_workspace_model_requires_complete_write_safety_boundary():
     base = {
-        "workspace": {
-            "input_root": "/tmp/input", "generated_root": "/tmp/generated",
-            "runtime_root": "/tmp/runtime", "report_root": "/tmp/report",
-        },
+        "workspace": {"root": "/tmp/workspace"},
         "inputs": {"openapi": "openapi"},
         "environment": {"base_url": "https://example.test"},
         "databases": {"primary": {"url_env": "READ_URL", "write_enabled": True}},
@@ -431,10 +423,7 @@ def test_workspace_model_requires_complete_write_safety_boundary():
 
 def test_workspace_model_rejects_shared_read_and_write_database_credentials():
     base = {
-        "workspace": {
-            "input_root": "/tmp/input", "generated_root": "/tmp/generated",
-            "runtime_root": "/tmp/runtime", "report_root": "/tmp/report",
-        },
+        "workspace": {"root": "/tmp/workspace"},
         "inputs": {"openapi": "openapi"},
         "environment": {"base_url": "https://example.test"},
         "databases": {
