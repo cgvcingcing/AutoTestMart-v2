@@ -34,6 +34,8 @@ def generate_bindings(
     binding_dir: Path,
     operations: list[OpenApiOperation] | None = None,
     workspace: WorkspaceConfig | None = None,
+    *,
+    preserve_confirmed: bool = True,
 ) -> list[BindingGenerationResult]:
     """Generate v2 bindings from external design inputs with project-wide ID checks."""
     config = workspace or load_workspace_config()
@@ -57,7 +59,7 @@ def generate_bindings(
                 scenario,
                 operations,
                 operation_keys,
-                existing.get(scenario.scenario_id),
+                existing.get(scenario.scenario_id) if preserve_confirmed else None,
                 config,
             )
             for scenario in scenarios

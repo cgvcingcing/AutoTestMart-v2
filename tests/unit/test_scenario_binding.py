@@ -8,7 +8,7 @@ import pytest
 
 from bdd_framework.bdd.classifier import API_SCOPE, E2E_PENDING_SCOPE, UNRESOLVED_SCOPE, classify_scenario
 from bdd_framework.behave_support import install_behave_support
-from bdd_framework.binding.quality import build_binding_trace_rows
+from bdd_framework.binding.quality import _candidate_for_operation, build_binding_trace_rows
 from bdd_framework.bdd.compiler import BindingCompilationError, compile_bindings
 from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.openapi.generator import generate_from_openapi
@@ -43,6 +43,39 @@ def _seal_document(document: dict) -> dict:
         if binding.get("binding_status") == "confirmed":
             _seal_binding_in_place(binding)
     return document
+
+
+def test_report_candidate_lookup_uses_complete_operation_identity():
+    binding = {
+        "operation_candidates": [
+            {
+                "source_id": "catalog-a",
+                "operation_id": "getItem",
+                "method": "GET",
+                "path": "/legacy/items/{itemId}",
+                "confidence": "low",
+            },
+            {
+                "source_id": "catalog-b",
+                "operation_id": "getItem",
+                "method": "GET",
+                "path": "/items/{itemId}",
+                "confidence": "high",
+            },
+        ]
+    }
+    operation = {
+        "source_id": "catalog-b",
+        "operation_id": "getItem",
+        "method": "get",
+        "path": "/items/{itemId}",
+        "case_id": "api.catalog_b_get_item",
+    }
+
+    candidate = _candidate_for_operation(binding, operation)
+
+    assert candidate["source_id"] == "catalog-b"
+    assert candidate["confidence"] == "high"
 
 
 def test_parser_inherits_feature_tags_and_rejects_mixed_ui_api(tmp_path):

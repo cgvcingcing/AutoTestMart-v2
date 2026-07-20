@@ -18,7 +18,7 @@
 | 执行证据 | 完成 | operation 级 execution_id、run_id 隔离、请求前失败留证、camelCase/suffix token 与响应头/体递归脱敏、响应体保留策略 |
 | 报告 | 完成 | Scenario ID/Instance/Operation 三层口径、实例最终状态互斥、严格追踪键、原子写入 |
 | CLI | 完成 | Click 统一暴露 scaffold/generate/binding/compile/run/report/contract/clean/pipeline，且为唯一正式入口；工作流逻辑位于应用服务 |
-| Codex AI 编排闭环 | 完成 | Codex 自动发现编排与测试设计 Skill；外置状态持久化；G0-G9 门禁；`ai init/prepare/approve/pipeline/failure-note/status` 闭环 |
+| Codex AI 编排闭环 | 完成 | Codex 自动发现编排与测试设计 Skill；外置状态持久化；G0-G9 门禁；`ai init/refresh/prepare/approve/pipeline/failure-note/status` 闭环 |
 | 数据库闭环 | 完成 | 直接实例凭据、命名 SELECT/INSERT/UPDATE/DELETE、库表 permission、事务回滚和脱敏证据 |
 | wheel 运行边界 | 完成 | Behave 支持和 Schemathesis 编排位于正式包内 |
 | 依赖治理 | 完成 | PEP 621、pip-tools lock、venv 外置 |

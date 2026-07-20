@@ -247,6 +247,7 @@ $ATM --config "$CFG" ai pipeline
 
 `ai status` 只读取现有 `state.yaml`。它不会刷新输入哈希或改写状态；尚未初始化时返回受控 CLI 错误。人工修改外置输入、Binding 或数据后使用 `ai refresh`；`ai init`、`ai approve`、`ai prepare`、`ai failure-note` 和 `ai pipeline` 也会显式刷新并原子写入状态。
 `ai status --json-output` 中的 `last_refresh_duration_ms` 是最近一次门禁刷新耗时；正式 run 的阶段和 Operation 耗时分别见 `performance_summary.yaml` 与 Execution `timings_ms`。
+对于已经通过 G9 的会话，`ai refresh` 会重新校验 `last_run_id` 对应的 Execution summary、`latest-run`、六类 run 隔离报告和内容指纹；证据缺失或被改写会立即阻断 G9。`ai pipeline` 在 G9 blocked 时返回非零退出码，即使 Behave 本身返回 0。
 
 如果存在非只读/未知 HTTP operation、数据库写能力或 database mutation，G6 还需要单独人工确认。带 `--tags` 的部分执行不会通过完整闭环 G9。失败后先执行：
 

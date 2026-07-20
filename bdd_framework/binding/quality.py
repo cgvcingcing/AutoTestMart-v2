@@ -7,6 +7,7 @@ from typing import Any
 
 from bdd_framework.bdd.examples import expand_for_examples
 from bdd_framework.binding.repository import load_binding_documents
+from bdd_framework.domain import OpenApiOperationIdentity
 from bdd_framework.infrastructure.yaml import load_yaml
 
 
@@ -137,12 +138,21 @@ def _operation_fields(binding: dict[str, Any], operation: dict[str, Any], index:
 
 
 def _candidate_for_operation(binding: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
-    operation_id = operation.get("operation_id")
-    case_id = operation.get("case_id")
+    identity_fields = ("source_id", "operation_id", "method", "path")
+    try:
+        expected = OpenApiOperationIdentity.model_validate(
+            {key: operation.get(key) for key in identity_fields}
+        )
+    except Exception:
+        return {}
     for candidate in binding.get("operation_candidates", []) or []:
-        if operation_id and candidate.get("operation_id") == operation_id:
-            return candidate
-        if case_id and candidate.get("suggested_case_id") == case_id:
+        try:
+            candidate_identity = OpenApiOperationIdentity.model_validate(
+                {key: candidate.get(key) for key in identity_fields}
+            )
+        except Exception:
+            continue
+        if candidate_identity == expected:
             return candidate
     return {}
 

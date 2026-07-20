@@ -103,15 +103,19 @@ cp config/templates/ai-bdd-workspace.yaml /absolute/path/to/workspace/ai-bdd.yam
 
 配置版本为 `2.0`；完整约束见 `config/schema/ai-bdd-workspace.schema.json`。
 
-推荐配置只需声明：
+最简可校验配置至少声明 workspace、OpenAPI 输入和执行环境：
 
 ```yaml
 version: "2.0"
 workspace:
   root: /absolute/path/to/autotestmart-workspace
+inputs:
+  openapi: [openapi]
+environment:
+  base_url: https://test.example.com
 ```
 
-框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`；其他 workspace 路径字段会被严格拒绝。
+框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`；其他 workspace 路径字段会被严格拒绝。完整 AI-BDD 闭环还应按最小模板声明需求材料和设计态 Gherkin 输入。
 
 ## 权威 CLI
 
@@ -155,6 +159,7 @@ $ATM --config "$CFG" ai pipeline
 
 `ai status` 是严格只读命令：不刷新门禁、不更新 `updated_at`、不创建目录，也不要求展开与状态读取无关的 secret 环境变量。外置输入、Binding 或数据被人工修改后使用 `ai refresh` 显式刷新；其他变更命令也会在自己的事务内刷新并原子持久化。
 状态中的 `last_refresh_duration_ms` 记录最近一次门禁派生计算耗时，可与 run 级 `performance_summary.yaml` 一起定位慢阶段。
+已通过 G9 的会话在 `ai refresh` 时还会重新校验当前 `last_run_id` 的 Execution summary、`latest-run` 和六类报告及其内容指纹；证据缺失或被修改会使 G9 转为 blocked。`ai pipeline` 只有在 Behave 与 G9 均成功时才返回零退出码。
 
 失败重试前必须使用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
 

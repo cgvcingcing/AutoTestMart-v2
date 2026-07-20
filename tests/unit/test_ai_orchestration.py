@@ -284,12 +284,19 @@ def test_expectation_change_invalidates_data_and_expectation_gates(workspace_fac
     assert "禁止静默修改业务预期" in state.gates["G7"].summary
 
 
-def test_openapi_change_invalidates_prepared_binding_and_downstream_approvals(workspace_factory):
+def test_openapi_change_requires_binding_reapproval_after_reprepare(workspace_factory):
     roots, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
     openapi_path = roots["openapi"] / "ping.openapi.yaml"
+    original = openapi_path.read_text(encoding="utf-8")
+    revised = original.replace(
+        "                    type: string\n",
+        "                    type: string\n                    maxLength: 32\n",
+        1,
+    )
+    assert revised != original
     openapi_path.write_text(
-        openapi_path.read_text(encoding="utf-8") + "\n# interface revision\n",
+        revised,
         encoding="utf-8",
     )
 
@@ -299,6 +306,15 @@ def test_openapi_change_invalidates_prepared_binding_and_downstream_approvals(wo
     assert "重新生成并评审 Binding" in state.gates["G3"].summary
     assert state.gates["G4"].status == GateStatus.PENDING
     assert state.gates["G7"].status == GateStatus.PENDING
+
+    state = prepare_execution_assets(workspace)
+    binding = yaml.safe_load(
+        next(workspace.binding_dir().rglob("*.bindings.yaml")).read_text(encoding="utf-8")
+    )["bindings"][0]
+
+    assert state.gates["G3"].status == GateStatus.PENDING
+    assert binding["binding_status"] == "candidate"
+    assert not binding["review"].get("reviewed_fingerprint")
 
 
 def test_reapproving_binding_invalidates_downstream_human_gates(workspace_factory):
@@ -370,6 +386,39 @@ def test_cli_status_before_init_returns_controlled_error(workspace_factory):
     assert result.exit_code == 1
     assert "请先执行 ai init" in result.output
     assert "Traceback" not in result.output
+
+
+def test_ai_pipeline_exit_code_reflects_g9_and_preserves_behave_failure(
+    workspace_factory,
+    monkeypatch,
+):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    state = initialize_orchestration(workspace)
+    state.gates["G9"].status = GateStatus.BLOCKED
+    state.gates["G9"].summary = "报告证据不完整"
+
+    monkeypatch.setattr(
+        "bdd_framework.cli.run_gated_pipeline",
+        lambda *args, **kwargs: (state, PipelineResult((), (), 0, None)),
+    )
+    blocked = CliRunner().invoke(
+        main,
+        ["--config", str(roots["config"]), "ai", "pipeline"],
+    )
+
+    assert blocked.exit_code == 1
+    assert "G9 未通过" in blocked.output
+
+    monkeypatch.setattr(
+        "bdd_framework.cli.run_gated_pipeline",
+        lambda *args, **kwargs: (state, PipelineResult((), (), 7, None)),
+    )
+    execution_failed = CliRunner().invoke(
+        main,
+        ["--config", str(roots["config"]), "ai", "pipeline"],
+    )
+
+    assert execution_failed.exit_code == 7
 
 
 def test_gated_pipeline_records_failure_and_requires_analysis_before_retry(workspace_factory, monkeypatch):
@@ -560,6 +609,13 @@ def test_g9_passes_only_for_complete_run_isolated_evidence(workspace_factory, mo
     state, _ = run_gated_pipeline(workspace)
 
     assert state.gates["G9"].status == GateStatus.PASSED
+
+    reports[0].write_text("tampered\n", encoding="utf-8")
+    state = refresh_orchestration_state(workspace)
+
+    assert state.gates["G9"].status == GateStatus.BLOCKED
+    assert "内容指纹发生变化" in state.gates["G9"].summary
+    assert state.history[-1].event == "g9_evidence_invalidated"
 
 
 def test_pipeline_reuses_reviewed_bindings_without_regeneration(workspace_factory, monkeypatch):

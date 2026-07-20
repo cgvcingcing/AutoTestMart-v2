@@ -48,6 +48,14 @@ GATE_TITLES: dict[str, str] = {
     "G9": "报告完整性",
 }
 HUMAN_GATES = {"G1", "G2", "G4", "G6"}
+G9_REPORT_NAMES = (
+    ArtifactNames.CANDIDATE_MATRIX,
+    ArtifactNames.TRACE_MATRIX,
+    ArtifactNames.COVERAGE_SUMMARY,
+    ArtifactNames.HUMAN_REPORT,
+    ArtifactNames.FAILED_CASES,
+    ArtifactNames.UNIFIED_REPORT,
+)
 
 
 def state_path(workspace: WorkspaceConfig) -> Path:
@@ -147,6 +155,14 @@ def prepare_execution_assets(workspace: WorkspaceConfig) -> OrchestrationState:
     _require_status(state, "G0", {GateStatus.PASSED})
     _require_status(state, "G1", {GateStatus.APPROVED})
     _require_status(state, "G2", {GateStatus.APPROVED})
+    prepared_input_hashes = {
+        "openapi": _hash_paths(workspace.openapi_inputs()),
+        "design": _hash_paths(workspace.design_feature_inputs()),
+    }
+    preserve_confirmed = bool(state.prepared_input_hashes) and all(
+        state.prepared_input_hashes.get(key) == value
+        for key, value in prepared_input_hashes.items()
+    )
     operations = build_operation_index(workspace=workspace)
     generated = generate_from_openapi(operations=operations, workspace=workspace)
     bindings = generate_bindings(
@@ -154,11 +170,9 @@ def prepare_execution_assets(workspace: WorkspaceConfig) -> OrchestrationState:
         workspace.binding_dir(),
         operations=operations,
         workspace=workspace,
+        preserve_confirmed=preserve_confirmed,
     )
-    state.prepared_input_hashes = {
-        "openapi": _hash_paths(workspace.openapi_inputs()),
-        "design": _hash_paths(workspace.design_feature_inputs()),
-    }
+    state.prepared_input_hashes = prepared_input_hashes
     state.history.append(
         HistoryEvent(
             event="execution_assets_prepared",
@@ -235,6 +249,9 @@ def run_gated_pipeline(
     except Exception as exc:
         state.gates["G5"].status = GateStatus.BLOCKED
         state.gates["G5"].summary = f"编译或 dry-run 异常：{exc}"
+        state.gates["G9"].status = GateStatus.BLOCKED
+        state.gates["G9"].summary = "本轮 pipeline 异常，未形成完整报告证据"
+        state.gates["G9"].evidence_hash = ""
         _record_failure(state, f"pipeline exception: {exc}")
         _save_state(state, workspace)
         raise
@@ -246,6 +263,7 @@ def run_gated_pipeline(
         state.gates["G5"].summary = "dry-run 已通过，执行阶段失败" if result.report_paths else "dry-run 或执行前门禁失败"
         state.gates["G9"].status = GateStatus.BLOCKED
         state.gates["G9"].summary = "执行未成功，等待失败分析和受控迭代"
+        state.gates["G9"].evidence_hash = ""
         _record_failure(state, f"behave exit code: {result.behave_exit_code}")
     else:
         state.gates["G5"].status = GateStatus.PASSED
@@ -259,8 +277,14 @@ def run_gated_pipeline(
         state.gates["G9"].status = GateStatus.PASSED if complete else GateStatus.BLOCKED
         if complete:
             state.gates["G9"].summary = "run 隔离执行证据和互斥统计报告完整，脱敏检查通过"
+            state.gates["G9"].evidence_hash = _g9_evidence_hash(
+                workspace,
+                summary_path=summary_path,
+                report_paths=result.report_paths,
+            )
         else:
             state.gates["G9"].summary = completion_summary
+            state.gates["G9"].evidence_hash = ""
         state.gates["G9"].evidence = [
             *([str(summary_path)] if summary_path else []),
             *(str(path) for path in result.report_paths),
@@ -383,6 +407,7 @@ def _refresh_state(state: OrchestrationState, workspace: WorkspaceConfig) -> Non
             GateStatus.BLOCKED,
             f"失败迭代已超过上限 {state.max_failure_iterations}",
         )
+    _refresh_passed_g9(state, workspace)
     state.last_refresh_duration_ms = round((perf_counter() - refresh_started) * 1000, 3)
     state.updated_at = datetime.now(timezone.utc)
 
@@ -528,7 +553,21 @@ def _g9_completeness(
         return False, "使用 --tags 的部分执行不能通过完整闭环 G9"
     if not result.run_id or result.execution_summary_path is None:
         return False, "缺少 run_id 或 Execution summary 路径"
-    summary_path = result.execution_summary_path
+    return _g9_run_evidence_completeness(
+        workspace,
+        run_id=result.run_id,
+        summary_path=result.execution_summary_path,
+        report_paths=result.report_paths,
+    )
+
+
+def _g9_run_evidence_completeness(
+    workspace: WorkspaceConfig,
+    *,
+    run_id: str,
+    summary_path: Path,
+    report_paths: Iterable[Path],
+) -> tuple[bool, str]:
     if not summary_path.is_file():
         return False, f"Execution summary 不存在：{summary_path}"
     try:
@@ -536,7 +575,7 @@ def _g9_completeness(
         summary = ExecutionSummary.model_validate(summary_payload)
     except Exception as exc:
         return False, f"Execution summary 契约无效：{exc}"
-    if summary.run_id != result.run_id:
+    if summary.run_id != run_id:
         return False, "Execution summary.run_id 与当前 run_id 不一致"
     if summary.errors:
         return False, "Execution summary 包含未解决执行记录错误"
@@ -544,7 +583,7 @@ def _g9_completeness(
         return False, "Execution summary 没有任何 operation 执行记录"
     if contains_unredacted_sensitive_data(summary_payload, workspace=workspace):
         return False, "执行证据包含未脱敏敏感值"
-    if any(item.run_id != result.run_id for item in summary.executions):
+    if any(item.run_id != run_id for item in summary.executions):
         return False, "Execution 记录包含其他 run_id"
     if any(item.scenario_status.value != "passed" for item in summary.executions):
         return False, "Execution 记录包含非 passed 终态"
@@ -567,19 +606,12 @@ def _g9_completeness(
         unexpected = len(actual - expected)
         return False, f"Scenario Instance 执行覆盖不完整：缺少 {missing}，额外 {unexpected}"
 
-    report_dir = workspace.run_quality_report_dir(result.run_id)
+    report_dir = workspace.run_quality_report_dir(run_id)
     expected_reports = {
         report_dir / name
-        for name in (
-            ArtifactNames.CANDIDATE_MATRIX,
-            ArtifactNames.TRACE_MATRIX,
-            ArtifactNames.COVERAGE_SUMMARY,
-            ArtifactNames.HUMAN_REPORT,
-            ArtifactNames.FAILED_CASES,
-            ArtifactNames.UNIFIED_REPORT,
-        )
+        for name in G9_REPORT_NAMES
     }
-    actual_reports = {path.resolve() for path in result.report_paths}
+    actual_reports = {path.resolve() for path in report_paths}
     if actual_reports != {path.resolve() for path in expected_reports}:
         return False, "质量报告集合或 run 隔离目录不符合契约"
     if not all(path.is_file() for path in expected_reports):
@@ -589,13 +621,66 @@ def _g9_completeness(
     except Exception as exc:
         return False, f"latest-run manifest 无效：{exc}"
     if (
-        latest.run_id != result.run_id
+        latest.run_id != run_id
         or Path(latest.execution_summary).resolve() != summary_path.resolve()
         or Path(latest.report_dir).resolve() != report_dir.resolve()
         or {Path(path).resolve() for path in latest.reports} != actual_reports
     ):
         return False, "latest-run manifest 与当前 run 证据不一致"
     return True, "完整"
+
+
+def _refresh_passed_g9(state: OrchestrationState, workspace: WorkspaceConfig) -> None:
+    """Revalidate persisted run evidence before retaining a passed G9 status."""
+    gate = state.gates["G9"]
+    if gate.status != GateStatus.PASSED:
+        return
+    run_id = state.last_run_id
+    if not run_id:
+        _set_gate(state, "G9", GateStatus.BLOCKED, "已通过的 G9 缺少 last_run_id")
+        gate.evidence_hash = ""
+        state.history.append(
+            HistoryEvent(event="g9_evidence_invalidated", detail="已通过的 G9 缺少 last_run_id")
+        )
+        return
+    summary_path = workspace.run_evidence_dir(run_id) / ArtifactNames.EXECUTION_SUMMARY
+    report_dir = workspace.run_quality_report_dir(run_id)
+    report_paths = tuple(
+        report_dir / name
+        for name in G9_REPORT_NAMES
+    )
+    complete, summary = _g9_run_evidence_completeness(
+        workspace,
+        run_id=run_id,
+        summary_path=summary_path,
+        report_paths=report_paths,
+    )
+    if complete:
+        current_hash = _g9_evidence_hash(
+            workspace,
+            summary_path=summary_path,
+            report_paths=report_paths,
+        )
+        if gate.evidence_hash and gate.evidence_hash != current_hash:
+            summary = "Execution summary、latest-run 或质量报告内容指纹发生变化"
+        else:
+            gate.evidence_hash = current_hash
+            return
+    _set_gate(state, "G9", GateStatus.BLOCKED, f"已通过的 G9 证据失效：{summary}")
+    gate.evidence_hash = ""
+    gate.evidence = [str(summary_path), *(str(path) for path in report_paths)]
+    state.history.append(HistoryEvent(event="g9_evidence_invalidated", detail=summary))
+
+
+def _g9_evidence_hash(
+    workspace: WorkspaceConfig,
+    *,
+    summary_path: Path,
+    report_paths: Iterable[Path],
+) -> str:
+    return _hash_paths(
+        [summary_path, *report_paths, workspace.latest_run_manifest_path()]
+    )
 
 
 def _expected_execution_keys(workspace: WorkspaceConfig) -> set[tuple[str, int, str, str, str | None]]:

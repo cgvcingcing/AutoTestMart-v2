@@ -24,6 +24,7 @@ from bdd_framework.orchestration import (
     record_failure_analysis,
     run_gated_pipeline,
 )
+from bdd_framework.orchestration.models import GateStatus
 from bdd_framework.application.pipeline import run_pipeline
 from bdd_framework.application.report_service import generate_quality_reports
 from bdd_framework.binding.generator import generate_bindings
@@ -196,6 +197,10 @@ def ai_pipeline_command(tags: str | None, allure: bool, workspace: WorkspaceConf
     )
     if result.behave_exit_code:
         raise SystemExit(result.behave_exit_code)
+    if state.gates["G9"].status != GateStatus.PASSED:
+        raise click.ClickException(
+            f"G9 未通过：{state.gates['G9'].summary}"
+        )
 
 
 @main.command("scaffold")
