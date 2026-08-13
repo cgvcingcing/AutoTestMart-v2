@@ -178,6 +178,26 @@ def build_operation_index(
     return operations
 
 
+def operations_require_authentication(operations: Iterable[OpenApiOperation]) -> bool:
+    """Return whether any indexed operation has an effective OpenAPI security requirement."""
+    for operation in operations:
+        raw_operation = (
+            (operation.spec.get("paths", {}) or {})
+            .get(operation.path, {})
+            .get(operation.method.lower(), {})
+        )
+        if not isinstance(raw_operation, dict):
+            continue
+        security = (
+            raw_operation["security"]
+            if "security" in raw_operation
+            else operation.spec.get("security")
+        )
+        if security:
+            return True
+    return False
+
+
 def operations_by_id(
     operations: Iterable[OpenApiOperation],
     operation_id: str,

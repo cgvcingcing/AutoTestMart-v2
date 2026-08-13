@@ -102,8 +102,16 @@ paths:
             yaml.safe_dump(
                 {
                     "version": "2.0",
-                    "workspace": {"root": str(workspace)},
-                    "inputs": {"openapi": ["openapi"], "bdd_design": ["bdd-design"]},
+                    "workspace": {
+                        "root": str(workspace),
+                        "project_name": "临时集成项目",
+                        "requirement_name": "服务状态",
+                    },
+                    "inputs": {
+                        "openapi": ["openapi"],
+                        "raw_requirements": ["requirements/raw"],
+                        "bdd_design": ["bdd-design"],
+                    },
                     "outputs": {
                         "bdd_design_scaffold": "bdd-design-scaffold",
                         "bindings": "bindings",
@@ -115,6 +123,8 @@ paths:
                         "allure_report": "allure-report",
                     },
                     "environment": {
+                        "name": "test",
+                        "kind": "test",
                         "base_url": f"http://127.0.0.1:{server.server_port}",
                         "headers": {},
                     },
@@ -128,16 +138,24 @@ paths:
             ),
             encoding="utf-8",
         )
+        requirement_dir = input_root / "requirements" / "raw"
+        requirement_dir.mkdir(parents=True)
+        (requirement_dir / "requirement.md").write_text(
+            "# 服务状态\n\n服务启动后，查询接口应返回正常状态。\n",
+            encoding="utf-8",
+        )
 
-        candidate = subprocess.run(
+        initialized = subprocess.run(
             [
                 runtime_python,
                 "-m",
                 "bdd_framework",
                 "--config",
                 str(config_path),
-                "binding",
-                "generate",
+                "ai",
+                "init",
+                "--reviewer",
+                "integration-test",
             ],
             cwd=workspace,
             env=command_env,
@@ -145,7 +163,21 @@ paths:
             capture_output=True,
             text=True,
         )
-        assert candidate.returncode == 0, candidate.stdout + candidate.stderr
+        assert initialized.returncode == 0, initialized.stdout + initialized.stderr
+        for gate, note in (("G1", "需求已确认"), ("G2", "测试设计已确认")):
+            approved_gate = subprocess.run(
+                [
+                    runtime_python, "-m", "bdd_framework", "--config", str(config_path),
+                    "ai", "approve", gate, "--reviewer", "integration-test", "--note", note,
+                ],
+                cwd=workspace, env=command_env, check=False, capture_output=True, text=True,
+            )
+            assert approved_gate.returncode == 0, approved_gate.stdout + approved_gate.stderr
+        prepared = subprocess.run(
+            [runtime_python, "-m", "bdd_framework", "--config", str(config_path), "ai", "prepare"],
+            cwd=workspace, env=command_env, check=False, capture_output=True, text=True,
+        )
+        assert prepared.returncode == 0, prepared.stdout + prepared.stderr
         binding_path = binding_dir / "ping.bindings.yaml"
         binding_document = yaml.safe_load(binding_path.read_text(encoding="utf-8"))
         binding = binding_document["bindings"][0]
@@ -193,6 +225,29 @@ paths:
         )
         assert approved.returncode == 0, approved.stdout + approved.stderr
 
+        refreshed = subprocess.run(
+            [runtime_python, "-m", "bdd_framework", "--config", str(config_path), "ai", "refresh"],
+            cwd=workspace, env=command_env, check=False, capture_output=True, text=True,
+        )
+        assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
+        data_approved = subprocess.run(
+            [
+                runtime_python, "-m", "bdd_framework", "--config", str(config_path),
+                "ai", "approve", "G4", "--reviewer", "integration-test", "--note", "测试数据已确认",
+            ],
+            cwd=workspace, env=command_env, check=False, capture_output=True, text=True,
+        )
+        assert data_approved.returncode == 0, data_approved.stdout + data_approved.stderr
+        execution_approved = subprocess.run(
+            [
+                runtime_python, "-m", "bdd_framework", "--config", str(config_path),
+                "ai", "approve-execution", "--reviewer", "integration-test",
+                "--note", "确认在本机回环测试环境执行全部场景",
+            ],
+            cwd=workspace, env=command_env, check=False, capture_output=True, text=True,
+        )
+        assert execution_approved.returncode == 0, execution_approved.stdout + execution_approved.stderr
+
         completed = subprocess.run(
             [
                 runtime_python,
@@ -200,6 +255,7 @@ paths:
                 "bdd_framework",
                 "--config",
                 str(config_path),
+                "ai",
                 "pipeline",
             ],
             cwd=workspace,
@@ -216,9 +272,11 @@ paths:
         assert len(performance_summaries) == 1
         performance = yaml.safe_load(performance_summaries[0].read_text(encoding="utf-8"))
         assert performance["run_id"]
+        assert performance["project_name"] == "临时集成项目"
+        assert performance["requirement_name"] == "服务状态"
+        assert performance["environment"]["kind"] == "test"
         assert set(performance["timings_ms"]) >= {
             "preflight",
-            "asset_generation",
             "compilation",
             "dry_run",
             "execution",
@@ -246,6 +304,9 @@ paths:
         assert (run_report_dir / "unified_quality_report.md").exists()
         execution_summary_path = runtime_root / "runs" / run_id / "behave_execution_summary.yaml"
         execution_summary = yaml.safe_load(execution_summary_path.read_text(encoding="utf-8"))
+        assert execution_summary["project_name"] == "临时集成项目"
+        assert execution_summary["requirement_name"] == "服务状态"
+        assert execution_summary["environment"]["name"] == "test"
         assert set(execution_summary["executions"][0]["timings_ms"]) >= {
             "case_load",
             "dataset_load",

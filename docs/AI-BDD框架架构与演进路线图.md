@@ -11,7 +11,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 外置 OpenAPI → operation index ──────────────────────────┴→ 候选 Binding
                                                         → 人工 confirmed Binding ─┐
 外置 OpenAPI → Case/Dataset ─────────────────────────────────────────────────────┴→ 编译 Feature
-  → HTTP + OpenAPI runtime validation
+  → compile + dry-run → 一次性人工执行确认 → HTTP + OpenAPI runtime validation
   → operation-level Execution
   → strict quality report
 ```
@@ -40,7 +40,9 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 - requests.Session 提供成熟 HTTP transport 能力。
 - openapi-core 从外置原始规范做 operation 级请求/响应校验。
 - 每个 operation 生成独立 Execution；报告按完整严格键关联。
-- Allure、Execution、契约结果和质量报告均外置并脱敏。
+- Allure、Execution、性能记录和质量报告均按 run 外置。
+- 当前正式交互端为 Codex；门禁状态、资产契约、编译、执行和报告不依赖 Codex 私有格式。
+- `ai pipeline` 是唯一正式执行入口；CLI 不公开普通 `run/pipeline/contract`。
 
 ## 3. 社区框架采用策略
 
@@ -53,7 +55,6 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 | HTTP | requests + urllib3 Retry | 外置 transport 映射与证据 |
 | 匹配 | RapidFuzz | 可解释权重和人工门禁 |
 | CLI | Click | 命令入口、参数解析、用户输出和退出码 |
-| 契约探索 | Schemathesis | 外置配置、报告和脱敏 |
 | AI provider | LiteLLM（可选） | 不伪造事实的草稿协议 |
 | 数据库 | SQLAlchemy + SQLGlot + Tenacity | 命名 SQL、实例/库/表授权、安全门禁、事务与脱敏证据 |
 
@@ -68,6 +69,9 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 - 不把 `minimum`、类型默认值或随机值伪装为业务测试数据。
 - 不在仓库内保存正式输入、生成资产、运行数据、报告、venv 或固定业务 fixture。
 - 不提供任意 SQL 控制台；数据库能力仅允许外置命名 SELECT/INSERT/UPDATE/DELETE，并受实例/库/表 permission、G6 和行数上限约束。
+- 不支持仅凭 OpenAPI 和口头范围启动的敏捷接口测试；正式闭环至少需要一种需求材料。
+- 不执行 `environment.kind=release`，不提供生产强制绕过。
+- 不增加多 workspace 调度、并发压测、多用户 token 或网页后台。
 
 ## 5. 真实基准链现状与下一阶段
 
@@ -79,7 +83,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 
 - 每个 API 场景都有 confirmed Binding 或明确 blocked 原因。
 - 多 operation 参数传递可执行。
-- OpenAPI runtime、业务断言和 Schemathesis 结果口径分离。
+- OpenAPI runtime、业务断言和运行环境问题口径分离。
 - Execution、Allure 和质量矩阵一致。
 - 清理后可从外置输入重建所有生成资产。
 
@@ -95,13 +99,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 - 浏览器采用成熟框架，不复用 API 通过状态。
 - 报告层共享 Requirement/Scenario 追踪，但结果分别判定。
 
-### 5.4 P1：并发与分布式执行
-
-- execution run identity、报告目录隔离和原子替换已完成；并行编排前继续补共享 state/manifest 的完整读改写锁。
-- manifest、运行参数和报告合并必须无共享可变状态。
-- 在未完成隔离前不宣称并发安全。
-
-### 5.5 P2：契约演进
+### 5.4 P2：契约演进
 
 - 发布 Binding JSON Schema。
 - 若未来发布后续主版本，迁移必须由独立显式工具完成，不得在当前运行时静默兼容。

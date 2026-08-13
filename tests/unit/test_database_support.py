@@ -465,9 +465,9 @@ def test_sql_query_data_source_maps_named_query_rows_to_table():
 
 def test_workspace_model_accepts_direct_instance_credentials_and_database_access():
     model = WorkspaceConfigModel.model_validate({
-        "workspace": {"root": "/tmp/workspace"},
+        "workspace": {"root": "/tmp/workspace", "project_name": "测试项目", "requirement_name": "测试需求"},
         "inputs": {"openapi": "openapi", "database_queries": "database-queries"},
-        "environment": {"base_url": "https://example.test"},
+        "environment": {"name": "test", "kind": "test", "base_url": "https://example.test"},
         "databases": {
             "marketing": {
                 "url": "jdbc:mysql://db.test:3306/",
@@ -499,9 +499,9 @@ def test_workspace_model_accepts_direct_instance_credentials_and_database_access
 
 def test_workspace_model_rejects_old_environment_database_contract():
     base = {
-        "workspace": {"root": "/tmp/workspace"},
+        "workspace": {"root": "/tmp/workspace", "project_name": "测试项目", "requirement_name": "测试需求"},
         "inputs": {"openapi": "openapi"},
-        "environment": {"base_url": "https://example.test"},
+        "environment": {"name": "test", "kind": "test", "base_url": "https://example.test"},
         "databases": {"primary": {"url_env": "READ_URL", "write_enabled": True}},
     }
     with pytest.raises(ValueError, match="url_env|write_enabled"):
@@ -510,9 +510,9 @@ def test_workspace_model_rejects_old_environment_database_contract():
 
 def test_workspace_model_rejects_database_owned_by_multiple_instances():
     base = {
-        "workspace": {"root": "/tmp/workspace"},
+        "workspace": {"root": "/tmp/workspace", "project_name": "测试项目", "requirement_name": "测试需求"},
         "inputs": {"openapi": "openapi"},
-        "environment": {"base_url": "https://example.test"},
+        "environment": {"name": "test", "kind": "test", "base_url": "https://example.test"},
         "databases": {
             name: {
                 "url": f"mysql://{name}.test:3306/",
@@ -535,9 +535,9 @@ def test_workspace_model_rejects_database_owned_by_multiple_instances():
 
 def test_workspace_model_rejects_ambiguous_wildcard_and_jdbc_database_path():
     base = {
-        "workspace": {"root": "/tmp/workspace"},
+        "workspace": {"root": "/tmp/workspace", "project_name": "测试项目", "requirement_name": "测试需求"},
         "inputs": {"openapi": "openapi"},
-        "environment": {"base_url": "https://example.test"},
+        "environment": {"name": "test", "kind": "test", "base_url": "https://example.test"},
         "databases": {
             "primary": {
                 "url": "jdbc:mysql://db.test:3306/embedded_database",

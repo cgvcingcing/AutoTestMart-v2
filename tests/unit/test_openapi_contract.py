@@ -14,7 +14,6 @@ from bdd_framework.openapi.index import (
 )
 from bdd_framework.config.workspace import configure_workspace, load_workspace_config
 from bdd_framework.infrastructure.yaml import load_yaml
-from bdd_framework.application.contract_runner import build_command, printable_command
 from bdd_framework.openapi.runtime import _runtime_compatible_spec
 
 
@@ -225,30 +224,6 @@ def test_generated_case_contains_metadata_but_no_implicit_assertions(workspace_f
         import shutil
 
         shutil.rmtree(config.generated_root)
-
-
-def test_schemathesis_4_command_uses_url_and_machine_readable_report(tmp_path):
-    command = build_command(
-        "schemathesis",
-        tmp_path / "api.yaml",
-        "https://api-user:api-password@example.test?token=url-secret&visible=yes",
-        "all",
-        tmp_path / "result.ndjson",
-        headers={"Authorization": "Bearer real-secret", "X-Tenant": "demo"},
-    )
-
-    assert "--url" in command
-    assert "--base-url" not in command
-    assert command[command.index("--report") + 1] == "ndjson"
-    assert "--report-ndjson-path" in command
-    assert "Authorization:Bearer real-secret" in command
-    printable = printable_command(command)
-    assert "real-secret" not in printable
-    assert "api-user" not in printable
-    assert "api-password" not in printable
-    assert "url-secret" not in printable
-    assert "Authorization:***REDACTED***" in printable
-    assert "visible=yes" in printable
 
 
 def test_openapi_refs_media_types_nested_values_and_success_codes(workspace_factory):

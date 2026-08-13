@@ -3,14 +3,18 @@ version: "2.0"
 # 高级能力参考模板。正式配置必须位于仓库外；不需要的模块应整体删除。
 workspace:
   root: /absolute/path/to/autotestmart-workspace
+  project_name: 商城
+  requirement_name: 商品下单
 
 inputs:
   openapi:
     - openapi
   raw_requirements:
     - requirements/raw
-  normalized_prd:
-    - requirements/normalized
+  # 兼容已经存在的独立文本化 PRD 输入；原型图/PDF 的当前规范化记录由
+  # ai record-requirement 自动写到 raw_requirements 目录下的 normalized/。
+  # normalized_prd:
+  #   - requirements/normalized-prd
   bdd_design:
     - bdd-design
   # 使用数据库命名查询时再启用；对应目录必须真实存在。
@@ -31,6 +35,8 @@ outputs:
   orchestration: orchestration
 
 environment:
+  name: test
+  kind: test
   base_url: https://test.example.com
   headers: {}
   # 正式配置位于仓库外时，可以直接填写测试 token：
@@ -50,7 +56,7 @@ transport:
   retry:
     total: 2
     backoff_factor: 0.5
-    allowed_methods: [GET, PUT, DELETE, OPTIONS, TRACE]
+    allowed_methods: [GET, HEAD, OPTIONS, TRACE]
     statuses: [429, 502, 503, 504]
   trust_env: false
   # 当前测试环境默认忽略 HTTPS 证书校验。需要恢复严格校验或使用客户端证书时再启用：

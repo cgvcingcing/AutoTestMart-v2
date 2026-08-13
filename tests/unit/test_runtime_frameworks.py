@@ -475,7 +475,7 @@ def test_click_cli_validates_external_workspace(workspace_factory):
     assert "openapi operations: 1" in result.output
 
 
-@pytest.mark.parametrize("command", ["contract", "run", "scaffold"])
+@pytest.mark.parametrize("command", ["scaffold", "binding", "ai"])
 def test_cli_subcommand_help_does_not_require_workspace_config(command: str, monkeypatch):
     monkeypatch.delenv("AI_BDD_CONFIG", raising=False)
 
@@ -483,6 +483,14 @@ def test_cli_subcommand_help_does_not_require_workspace_config(command: str, mon
 
     assert result.exit_code == 0, result.output
     assert "--help" in result.output
+
+
+def test_cli_does_not_expose_ungated_execution_commands():
+    result = CliRunner().invoke(main, ["--help"])
+
+    assert result.exit_code == 0
+    commands = {line.strip().split()[0] for line in result.output.splitlines() if line.startswith("  ")}
+    assert {"run", "pipeline", "contract"}.isdisjoint(commands)
 
 
 def test_packaged_behave_support_installs_into_external_feature_directory(tmp_path: Path):

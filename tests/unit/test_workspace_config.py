@@ -11,6 +11,7 @@ from bdd_framework.config.workspace import (
     configure_workspace,
     ensure_within,
     load_workspace_config,
+    preflight_workspace_config,
     validate_workspace_inputs,
 )
 from bdd_framework.config.models import WorkspaceConfigModel
@@ -41,9 +42,17 @@ def test_workspace_root_derives_managed_sibling_roots_and_creates_outputs(tmp_pa
         yaml.safe_dump(
             {
                 "version": "2.0",
-                "workspace": {"root": str(workspace)},
+                "workspace": {
+                    "root": str(workspace),
+                    "project_name": "临时项目",
+                    "requirement_name": "临时需求",
+                },
                 "inputs": {"openapi": ["openapi"], "bdd_design": ["bdd-design"]},
-                "environment": {"base_url": "https://example.test"},
+                "environment": {
+                    "name": "test",
+                    "kind": "test",
+                    "base_url": "https://example.test",
+                },
             },
             sort_keys=False,
         ),
@@ -195,3 +204,191 @@ def test_committed_workspace_templates_match_runtime_model(template_name):
     model = WorkspaceConfigModel.model_validate(yaml.safe_load(template_path.read_text(encoding="utf-8")))
 
     assert model.transport.tls.verify is False
+    assert model.environment.kind == "test"
+    assert model.transport.retry.allowed_methods == ["GET", "HEAD", "OPTIONS", "TRACE"]
+    assert model.inputs.normalized_prd is None
+
+
+def test_preflight_returns_all_missing_identity_fields_without_creating_outputs(workspace_factory):
+    roots = workspace_factory()
+    document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    document["workspace"].pop("project_name")
+    document["workspace"].pop("requirement_name")
+    document["environment"].pop("name")
+    document["environment"].pop("kind")
+    roots["config"].write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    for output in (roots["generated"], roots["runtime"], roots["reports"]):
+        if output.exists():
+            import shutil
+
+            shutil.rmtree(output)
+
+    result = preflight_workspace_config(roots["config"])
+
+    assert result["valid"] is False
+    combined = "\n".join(result["errors"])
+    for field in ("workspace.project_name", "workspace.requirement_name", "environment.name", "environment.kind"):
+        assert field in combined
+    assert not roots["generated"].exists()
+    assert not roots["runtime"].exists()
+    assert not roots["reports"].exists()
+
+
+def test_g0_blocks_valid_openapi_without_operations(workspace_factory):
+    workspace_factory(
+        openapi="""openapi: 3.0.3
+info: {title: Empty API, version: 1.0.0}
+paths: {}
+"""
+    )
+    from bdd_framework.orchestration.service import initialize_orchestration
+
+    state = initialize_orchestration(load_workspace_config(), reviewer="tester")
+
+    assert state.gates["G0"].status.value == "blocked"
+    assert "没有可执行 operation" in state.gates["G0"].summary
+
+
+def test_preflight_reports_missing_environment_reference_without_value(workspace_factory, monkeypatch):
+    roots = workspace_factory()
+    document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    document["environment"]["headers"] = {"Authorization": "Bearer ${MISSING_TEST_TOKEN}"}
+    roots["config"].write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    monkeypatch.delenv("MISSING_TEST_TOKEN", raising=False)
+
+    result = preflight_workspace_config(roots["config"])
+
+    assert result["valid"] is False
+    assert any("MISSING_TEST_TOKEN" in error for error in result["errors"])
+
+
+def test_preflight_returns_controlled_error_for_invalid_yaml(workspace_factory):
+    roots = workspace_factory()
+    roots["config"].write_text("workspace: [\n", encoding="utf-8")
+
+    result = preflight_workspace_config(roots["config"])
+
+    assert result["valid"] is False
+    assert any("外置配置无法读取" in error for error in result["errors"])
+
+
+def test_g0_blocks_openapi_authentication_without_environment_header(workspace_factory):
+    workspace_factory(
+        openapi="""openapi: 3.0.3
+info: {title: Protected API, version: 1.0.0}
+security: [{bearerAuth: []}]
+paths:
+  /protected:
+    get:
+      operationId: getProtected
+      responses: {'200': {description: OK}}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+"""
+    )
+    from bdd_framework.orchestration.service import initialize_orchestration
+
+    state = initialize_orchestration(load_workspace_config(), reviewer="tester")
+
+    assert state.gates["G0"].status.value == "blocked"
+    assert "environment.headers" in state.gates["G0"].summary
+
+
+def test_non_text_requirement_requires_current_numbered_normalization(workspace_factory):
+    roots = workspace_factory()
+    image = roots["requirements"] / "prototype.png"
+    image.write_bytes(b"image-v1")
+    config = load_workspace_config()
+
+    assert any("尚未生成 normalized" in item for item in validate_workspace_inputs(config))
+
+    normalized = roots["requirements"] / "normalized"
+    normalized.mkdir()
+    requirement = roots["requirements"] / "requirement.md"
+    image_digest = __import__("hashlib").sha256(image.read_bytes()).hexdigest()
+    requirement_digest = __import__("hashlib").sha256(requirement.read_bytes()).hexdigest()
+    (normalized / "20260812-01.md").write_text(
+        "---\nsources:\n"
+        f"  - path: {image.resolve()}\n    sha256: {image_digest}\n"
+        f"  - path: {requirement.resolve()}\n    sha256: {requirement_digest}\n"
+        "---\n# 原型识别结果\n",
+        encoding="utf-8",
+    )
+
+    assert validate_workspace_inputs(config) == []
+    assert "20260812-01.md" in {path.name for path in config.requirement_evidence_files()}
+
+    image.write_bytes(b"image-v2")
+    assert any("规范化需求已过期" in item for item in validate_workspace_inputs(config))
+
+
+def test_removed_requirement_material_invalidates_numbered_normalization(workspace_factory):
+    roots = workspace_factory()
+    image = roots["requirements"] / "prototype.png"
+    image.write_bytes(b"image")
+    normalized = roots["requirements"] / "normalized"
+    normalized.mkdir()
+    requirement = roots["requirements"] / "requirement.md"
+    image_digest = __import__("hashlib").sha256(image.read_bytes()).hexdigest()
+    requirement_digest = __import__("hashlib").sha256(requirement.read_bytes()).hexdigest()
+    (normalized / "20260812-01.md").write_text(
+        "---\nsources:\n"
+        f"  - path: {image.resolve()}\n    sha256: {image_digest}\n"
+        f"  - path: {requirement.resolve()}\n    sha256: {requirement_digest}\n"
+        "---\n# 规范化结果\n",
+        encoding="utf-8",
+    )
+    image.unlink()
+
+    errors = validate_workspace_inputs(load_workspace_config())
+
+    assert any("记录了已移除的材料" in item for item in errors)
+
+
+def test_direct_non_text_requirement_file_finds_sibling_normalization(workspace_factory):
+    roots = workspace_factory(inputs={
+        "openapi": ["openapi"],
+        "raw_requirements": ["requirements/raw/prototype.png"],
+        "bdd_design": ["bdd-design"],
+    })
+    prototype = roots["requirements"] / "prototype.png"
+    prototype.write_bytes(b"image")
+    normalized = roots["requirements"] / "normalized"
+    normalized.mkdir()
+    digest = __import__("hashlib").sha256(prototype.read_bytes()).hexdigest()
+    (normalized / "20260812-01.md").write_text(
+        "---\nsources:\n"
+        f"  - path: {prototype.resolve()}\n    sha256: {digest}\n"
+        "---\n# 规范化结果\n",
+        encoding="utf-8",
+    )
+
+    config = load_workspace_config()
+
+    assert validate_workspace_inputs(config) == []
+    assert "20260812-01.md" in {path.name for path in config.requirement_evidence_files()}
+
+
+def test_numbered_normalization_is_not_reclassified_when_directory_is_also_configured(
+    workspace_factory,
+):
+    roots = workspace_factory()
+    document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    document["inputs"]["normalized_prd"] = ["requirements/raw/normalized"]
+    roots["config"].write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    normalized = roots["requirements"] / "normalized"
+    normalized.mkdir()
+    requirement = roots["requirements"] / "requirement.md"
+    digest = __import__("hashlib").sha256(requirement.read_bytes()).hexdigest()
+    (normalized / "20260812-01.md").write_text(
+        "---\nsources:\n"
+        f"  - path: {requirement.resolve()}\n    sha256: {digest}\n"
+        "---\n# 规范化结果\n",
+        encoding="utf-8",
+    )
+
+    config = load_workspace_config()
+
+    assert validate_workspace_inputs(config) == []
+    assert [path.name for path in config.requirement_evidence_files()].count("20260812-01.md") == 1

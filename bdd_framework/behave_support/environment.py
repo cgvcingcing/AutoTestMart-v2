@@ -92,6 +92,13 @@ def after_all(context):
     try:
         dump_yaml(output, {
             "schema_version": "2.0", "framework_version": __version__, "run_id": run_id,
+            "project_name": workspace.model.workspace.project_name,
+            "requirement_name": workspace.model.workspace.requirement_name,
+            "environment": {
+                "name": workspace.model.environment.name,
+                "kind": workspace.model.environment.kind,
+                "base_url": workspace.model.environment.base_url,
+            },
             "executions": redact_data(context.ai_bdd.get("executions", []), workspace=workspace),
             "database_evidence": redact_data(
                 context.ai_bdd.get("database_evidence", []), workspace=workspace

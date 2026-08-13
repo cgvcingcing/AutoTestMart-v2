@@ -1,6 +1,7 @@
 """Persistent, gate-driven coordination between Codex and deterministic execution."""
 
 from bdd_framework.orchestration.service import (
+    approve_execution,
     approve_gate,
     initialize_orchestration,
     load_orchestration_state,
@@ -11,6 +12,7 @@ from bdd_framework.orchestration.service import (
 )
 
 __all__ = [
+    "approve_execution",
     "approve_gate",
     "initialize_orchestration",
     "load_orchestration_state",

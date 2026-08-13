@@ -88,17 +88,32 @@ def test_readme_exposes_skill_as_the_design_entrypoint():
 
 def test_configuration_and_progress_documentation_match_runtime_entrypoints():
     readme = (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8")
-    minimum_section = readme.split("最简可校验配置至少声明", 1)[1].split("```", 2)[1]
+    minimum_section = readme.split("正式闭环配置必须声明", 1)[1].split("```", 2)[1]
     progress = (
         REPOSITORY_ROOT / "docs/AI-BDD项目进度与任务管控表.md"
     ).read_text(encoding="utf-8")
     runbook = (REPOSITORY_ROOT / "docs/AI-BDD运行手册.md").read_text(encoding="utf-8")
 
     assert "workspace:" in minimum_section
+    assert "project_name:" in minimum_section
+    assert "requirement_name:" in minimum_section
     assert "inputs:" in minimum_section
     assert "openapi:" in minimum_section
     assert "environment:" in minimum_section
+    assert "name:" in minimum_section
+    assert "kind: test" in minimum_section
     assert "base_url:" in minimum_section
-    assert "ai init/refresh/prepare/approve/pipeline/failure-note/status" in progress
+    assert "preflight/init/refresh/prepare/approve/approve-execution/pipeline/failure-note/status" in progress
+    assert "ai preflight --json-output" in readme
+    assert "ai init --reviewer" in readme
+    assert "ai approve-execution" in readme
+    assert "ai pipeline` 一个入口" in readme
+    for obsolete in (
+        '$ATM --config "$CFG" run',
+        '$ATM --config "$CFG" contract',
+        '$ATM --config "$CFG" pipeline',
+        "Schemathesis",
+    ):
+        assert obsolete not in readme
     assert "证据缺失或被修改会使 G9 转为 blocked" in readme
     assert "G9 blocked 时返回非零退出码" in runbook

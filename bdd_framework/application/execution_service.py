@@ -13,6 +13,7 @@ from bdd_framework.domain import ArtifactNames, LatestExecutionPointer
 from bdd_framework.infrastructure.manifest import record_generated
 from bdd_framework.infrastructure.runs import new_run_id
 from bdd_framework.config.workspace import WorkspaceConfig, load_workspace_config
+from bdd_framework.config.workspace import WorkspaceConfigError
 from bdd_framework.infrastructure.yaml import dump_yaml
 
 
@@ -36,6 +37,8 @@ def run_behave(
 ) -> BehaveRunResult:
     """Run external compiled features with framework-owned hooks and steps."""
     config = workspace or load_workspace_config()
+    if not dry_run and config.model.environment.kind == "release":
+        raise WorkspaceConfigError("environment.kind=release 为生产环境，当前版本禁止正式执行")
     runtime_root = config.runtime_root
     runtime_root.mkdir(parents=True, exist_ok=True)
     feature_dir = config.executable_feature_dir()

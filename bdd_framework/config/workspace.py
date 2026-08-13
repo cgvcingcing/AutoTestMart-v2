@@ -19,6 +19,8 @@ from bdd_framework.infrastructure.yaml import load_yaml
 
 CONFIG_ENV = "AI_BDD_CONFIG"
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+SUPPORTED_REQUIREMENT_SUFFIXES = {".md", ".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
+NORMALIZED_REQUIREMENT_PATTERN = re.compile(r"^(?P<date>\d{8})-(?P<sequence>\d{2})\.md$")
 
 
 class WorkspaceConfigError(ValueError):
@@ -58,6 +60,24 @@ class WorkspaceConfig:
 
     def normalized_prd_inputs(self) -> list[Path]:
         return self.input_paths("normalized_prd")
+
+    def requirement_inputs(self) -> list[Path]:
+        return [*self.raw_requirement_inputs(), *self.normalized_prd_inputs()]
+
+    def requirement_scan_paths(self) -> list[Path]:
+        """Include generated normalization records beside direct-file raw inputs."""
+        paths = self.requirement_inputs()
+        for path in self.raw_requirement_inputs():
+            root = (path if path.is_dir() else path.parent) / "normalized"
+            if root.exists():
+                paths.append(root)
+        return list(dict.fromkeys(paths))
+
+    def requirement_evidence_files(self) -> list[Path]:
+        """Return original materials plus only the current normalized image/document record."""
+        originals, normalized = _requirement_files(self.requirement_scan_paths())
+        latest = _latest_normalized_requirement(normalized)
+        return sorted([*originals, *([latest] if latest else [])])
 
     def design_feature_inputs(self) -> list[Path]:
         return self.input_paths("bdd_design")
@@ -138,6 +158,8 @@ class WorkspaceConfig:
 
     def environment(self) -> dict[str, Any]:
         env = dict(self.model.environment.variables)
+        env["name"] = self.model.environment.name
+        env["kind"] = self.model.environment.kind
         env["base_url"] = self.model.environment.base_url
         env["headers"] = dict(self.model.environment.headers)
         env["data_sources"] = self._resolved_data_sources()
@@ -259,6 +281,14 @@ def validate_workspace_inputs(config: WorkspaceConfig) -> list[str]:
     for path in openapi_paths:
         if not path.exists():
             errors.append(f"OpenAPI 输入不存在：{path}")
+    requirement_paths = config.requirement_inputs()
+    if not requirement_paths:
+        errors.append("未配置需求材料；业务需求测试至少需要 inputs.raw_requirements 或 inputs.normalized_prd")
+    for path in requirement_paths:
+        if not path.exists():
+            errors.append(f"需求材料输入不存在：{path}")
+    if requirement_paths and all(path.exists() for path in requirement_paths):
+        errors.extend(_validate_requirement_materials(config))
     for path in config.database_query_paths():
         if not path.exists():
             errors.append(f"数据库命名查询输入不存在：{path}")
@@ -267,6 +297,57 @@ def validate_workspace_inputs(config: WorkspaceConfig) -> list[str]:
         if path and not Path(path).exists():
             errors.append(f"外部数据源不存在：{path}")
     return errors
+
+
+def preflight_workspace_config(config_path: str | Path) -> dict[str, Any]:
+    """Inspect one external config without creating workspace directories or exposing secrets."""
+    path = Path(config_path).expanduser().resolve()
+    errors: list[str] = []
+    try:
+        raw = load_yaml(path)
+    except Exception:
+        raw = None
+    missing_environment = _missing_environment_names(raw)
+    if missing_environment:
+        errors.append(
+            "配置引用了未设置的环境变量：" + ", ".join(missing_environment)
+        )
+    try:
+        config = load_workspace_config(path, read_only=True)
+    except WorkspaceConfigError as exc:
+        message = str(exc)
+        lines = [line.removeprefix("- ").strip() for line in message.splitlines()[1:] if line.strip()]
+        errors.extend(lines or [message])
+        return {"valid": False, "config": str(path), "errors": errors}
+    except Exception as exc:
+        errors.append(f"外置配置无法读取：{path}；{exc}")
+        return {"valid": False, "config": str(path), "errors": errors}
+    errors.extend(validate_workspace_inputs(config))
+    if not any("OpenAPI" in error for error in errors):
+        try:
+            from bdd_framework.openapi.index import build_operation_index, operations_require_authentication
+
+            operations = build_operation_index(workspace=config)
+            if not operations:
+                errors.append("OpenAPI 文档没有可执行 operation")
+            if operations_require_authentication(operations) and not config.model.environment.headers:
+                errors.append("OpenAPI 声明了鉴权，但 environment.headers 未配置鉴权信息")
+        except Exception as exc:
+            errors.append(f"OpenAPI 校验失败：{exc}")
+    return {
+        "valid": not errors,
+        "config": str(path),
+        "workspace": str(config.workspace_root),
+        "project_name": config.model.workspace.project_name,
+        "requirement_name": config.model.workspace.requirement_name,
+        "environment": {
+            "name": config.model.environment.name,
+            "kind": config.model.environment.kind,
+            "base_url": config.model.environment.base_url,
+            "authentication": "configured" if config.model.environment.headers else "not_configured",
+        },
+        "errors": errors,
+    }
 
 
 def ensure_within(path: Path, roots: tuple[Path, ...] | list[Path]) -> Path:
@@ -357,3 +438,112 @@ def _expand_env(value: Any, *, allow_missing: bool = False) -> Any:
     if missing and not allow_missing:
         raise WorkspaceConfigError(f"配置引用了未设置的环境变量：{', '.join(sorted(set(missing)))}")
     return expanded
+
+
+def _requirement_files(paths: list[Path]) -> tuple[list[Path], list[Path]]:
+    originals: list[Path] = []
+    normalized: list[Path] = []
+    for path in paths:
+        candidates = [path] if path.is_file() else list(path.rglob("*")) if path.is_dir() else []
+        for candidate in candidates:
+            if not candidate.is_file() or candidate.name.startswith("."):
+                continue
+            relative_parts = candidate.relative_to(path if path.is_dir() else path.parent).parts[:-1]
+            if candidate.parent.name == "normalized" or "normalized" in relative_parts:
+                normalized.append(candidate)
+            else:
+                originals.append(candidate)
+    return sorted(set(originals)), sorted(set(normalized))
+
+
+def _latest_normalized_requirement(paths: list[Path]) -> Path | None:
+    matched = [path for path in paths if NORMALIZED_REQUIREMENT_PATTERN.fullmatch(path.name)]
+    return max(matched, key=lambda path: path.name) if matched else None
+
+
+def _validate_requirement_materials(config: WorkspaceConfig) -> list[str]:
+    errors: list[str] = []
+    originals, normalized = _requirement_files(config.requirement_scan_paths())
+    unsupported = [path for path in originals if path.suffix.lower() not in SUPPORTED_REQUIREMENT_SUFFIXES]
+    errors.extend(f"不支持的需求材料格式：{path}" for path in unsupported)
+    empty = [path for path in originals if path.suffix.lower() in SUPPORTED_REQUIREMENT_SUFFIXES and path.stat().st_size == 0]
+    errors.extend(f"需求材料为空：{path}" for path in empty)
+    if not originals:
+        errors.append("需求材料路径下没有可读取的原型、截图、PRD、需求文档或验收说明")
+        return errors
+    invalid_normalized = [path for path in normalized if not NORMALIZED_REQUIREMENT_PATTERN.fullmatch(path.name)]
+    errors.extend(
+        f"规范化需求文件名无效，应为 YYYYMMDD-NN.md：{path}" for path in invalid_normalized
+    )
+    requires_normalization = any(path.suffix.lower() not in {".md", ".txt"} for path in originals)
+    latest = _latest_normalized_requirement(normalized)
+    if requires_normalization and latest is None:
+        errors.append("PDF、Word、原型图或截图尚未生成 normalized/YYYYMMDD-NN.md")
+    elif latest is not None:
+        errors.extend(_validate_normalized_requirement(latest, originals))
+    return errors
+
+
+def _validate_normalized_requirement(path: Path, originals: list[Path]) -> list[str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return [f"规范化需求无法读取：{path}；{exc}"]
+    if not text.startswith("---\n") or "\n---\n" not in text[4:]:
+        return [f"规范化需求缺少 YAML 元数据：{path}"]
+    _, metadata_text, _ = text.split("---\n", 2)
+    try:
+        metadata = load_yaml_text(metadata_text)
+    except Exception as exc:
+        return [f"规范化需求元数据无法读取：{path}；{exc}"]
+    sources = metadata.get("sources") if isinstance(metadata, dict) else None
+    if not isinstance(sources, list):
+        return [f"规范化需求 metadata.sources 必须是数组：{path}"]
+    recorded = {
+        str(Path(item.get("path", "")).expanduser().resolve()): item.get("sha256")
+        for item in sources
+        if isinstance(item, dict)
+    }
+    errors: list[str] = []
+    current_paths = {str(source.resolve()) for source in originals}
+    removed_paths = sorted(set(recorded) - current_paths)
+    errors.extend(f"规范化需求记录了已移除的材料：{source}" for source in removed_paths)
+    for source in originals:
+        expected = sha256_file(source)
+        actual = recorded.get(str(source.resolve()))
+        if actual != expected:
+            errors.append(f"规范化需求已过期或未覆盖材料：{source}")
+    return errors
+
+
+def load_yaml_text(value: str) -> Any:
+    import yaml
+
+    return yaml.safe_load(value)
+
+
+def sha256_file(path: Path) -> str:
+    from hashlib import sha256
+
+    digest = sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _missing_environment_names(value: Any) -> list[str]:
+    names: set[str] = set()
+    if isinstance(value, dict):
+        for item in value.values():
+            names.update(_missing_environment_names(item))
+    elif isinstance(value, list):
+        for item in value:
+            names.update(_missing_environment_names(item))
+    elif isinstance(value, str):
+        names.update(
+            match.group(1)
+            for match in _ENV_PATTERN.finditer(value)
+            if os.environ.get(match.group(1)) is None
+        )
+    return sorted(names)

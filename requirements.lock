@@ -10,8 +10,6 @@ allure-python-commons==2.16.0
     # via allure-behave
 annotated-types==0.7.0
     # via pydantic
-anyio==4.14.2
-    # via starlette
 attrs==26.1.0
     # via
     #   allure-python-commons
@@ -21,7 +19,7 @@ behave==1.3.3
     # via
     #   allure-behave
     #   autotestmart (pyproject.toml)
-build==1.5.1
+build==1.5.0
     # via
     #   autotestmart (pyproject.toml)
     #   pip-tools
@@ -35,7 +33,6 @@ click==8.4.2
     # via
     #   autotestmart (pyproject.toml)
     #   pip-tools
-    #   schemathesis
 colorama==0.4.6
     # via behave
 cryptography==49.0.0
@@ -50,23 +47,8 @@ et-xmlfile==2.0.0
     # via openpyxl
 gherkin-official==41.0.0
     # via autotestmart (pyproject.toml)
-graphql-core==3.2.11
-    # via hypothesis-graphql
-harfile==0.5.0
-    # via schemathesis
-hypothesis==6.156.6
-    # via
-    #   hypothesis-graphql
-    #   hypothesis-jsonschema
-    #   schemathesis
-hypothesis-graphql==0.13.0
-    # via schemathesis
-hypothesis-jsonschema==0.23.1
-    # via schemathesis
 idna==3.18
-    # via
-    #   anyio
-    #   requests
+    # via requests
 iniconfig==2.3.0
     # via pytest
 isodate==0.7.2
@@ -77,7 +59,6 @@ jsonpath-ng==1.8.0
     # via autotestmart (pyproject.toml)
 jsonschema==4.26.0
     # via
-    #   hypothesis-jsonschema
     #   openapi-core
     #   openapi-schema-validator
     #   openapi-spec-validator
@@ -85,22 +66,16 @@ jsonschema-path==0.3.4
     # via
     #   openapi-core
     #   openapi-spec-validator
-jsonschema-rs==0.47.0
-    # via schemathesis
 jsonschema-specifications==2025.9.1
     # via
     #   jsonschema
     #   openapi-schema-validator
 lazy-object-proxy==1.12.0
     # via openapi-spec-validator
-markdown-it-py==4.2.0
-    # via rich
 markupsafe==3.0.3
     # via
     #   jinja2
     #   werkzeug
-mdurl==0.1.2
-    # via markdown-it-py
 more-itertools==11.1.0
     # via openapi-core
 openapi-core==0.19.5
@@ -142,9 +117,7 @@ pydantic==2.13.4
 pydantic-core==2.46.4
     # via pydantic
 pygments==2.20.0
-    # via
-    #   pytest
-    #   rich
+    # via pytest
 pymysql==1.2.0
     # via
     #   autotestmart (pyproject.toml)
@@ -153,19 +126,14 @@ pyproject-hooks==1.2.0
     # via
     #   build
     #   pip-tools
-pyrate-limiter==4.4.0
-    # via schemathesis
 pytest==9.1.1
-    # via
-    #   autotestmart (pyproject.toml)
-    #   schemathesis
+    # via autotestmart (pyproject.toml)
 python-dotenv==1.2.2
     # via testcontainers
 pyyaml==6.0.3
     # via
     #   autotestmart (pyproject.toml)
     #   jsonschema-path
-    #   schemathesis
 rapidfuzz==3.14.5
     # via autotestmart (pyproject.toml)
 referencing==0.36.2
@@ -178,50 +146,35 @@ requests==2.34.2
     #   autotestmart (pyproject.toml)
     #   docker
     #   jsonschema-path
-    #   schemathesis
-    #   starlette-testclient
 rfc3339-validator==0.1.4
     # via openapi-schema-validator
-rich==15.0.0
-    # via schemathesis
 rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
-schemathesis==4.22.4
-    # via autotestmart (pyproject.toml)
 six==1.17.0
     # via
     #   behave
     #   parse-type
     #   rfc3339-validator
-sortedcontainers==2.4.0
-    # via hypothesis
 sqlalchemy==2.0.51
     # via
     #   autotestmart (pyproject.toml)
     #   testcontainers
 sqlglot==30.12.0
     # via autotestmart (pyproject.toml)
-starlette==1.3.1
-    # via starlette-testclient
-starlette-testclient==0.4.1
-    # via schemathesis
 tenacity==9.1.4
     # via autotestmart (pyproject.toml)
 testcontainers==4.14.2
     # via autotestmart (pyproject.toml)
 typing-extensions==4.16.0
     # via
-    #   anyio
     #   gherkin-official
     #   openapi-core
     #   pydantic
     #   pydantic-core
     #   referencing
-    #   schemathesis
     #   sqlalchemy
-    #   starlette
     #   testcontainers
     #   typing-inspection
 typing-inspection==0.4.2
@@ -232,9 +185,7 @@ urllib3==2.7.0
     #   requests
     #   testcontainers
 werkzeug==3.1.1
-    # via
-    #   openapi-core
-    #   schemathesis
+    # via openapi-core
 wheel==0.47.0
     # via pip-tools
 wrapt==2.2.2

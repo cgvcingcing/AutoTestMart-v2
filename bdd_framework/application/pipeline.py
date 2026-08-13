@@ -40,6 +40,12 @@ class PipelineResult:
     timings_ms: dict[str, float] = field(default_factory=dict)
 
 
+class PipelineStageError(RuntimeError):
+    def __init__(self, stage: str, cause: Exception):
+        self.stage = stage
+        super().__init__(f"{stage} 失败：{cause}")
+
+
 def run_pipeline(
     *,
     clean: bool | None = None,
@@ -98,16 +104,22 @@ def run_pipeline(
         )
     fail_on_unresolved = bool(config.behavior("fail_on_unresolved_binding", True))
     stage_started = perf_counter()
-    compilation = compile_bindings(
-        config.binding_dir(),
-        config.executable_feature_dir(),
-        fail_on_unresolved=fail_on_unresolved,
-        workspace=config,
-    )
+    try:
+        compilation = compile_bindings(
+            config.binding_dir(),
+            config.executable_feature_dir(),
+            fail_on_unresolved=fail_on_unresolved,
+            workspace=config,
+        )
+    except Exception as exc:
+        raise PipelineStageError("compile", exc) from exc
     timings["compilation"] = _elapsed_ms(stage_started)
 
     stage_started = perf_counter()
-    dry_run = run_behave(tags=tags, allure=False, dry_run=True, workspace=config)
+    try:
+        dry_run = run_behave(tags=tags, allure=False, dry_run=True, workspace=config)
+    except Exception as exc:
+        raise PipelineStageError("dry-run", exc) from exc
     timings["dry_run"] = _elapsed_ms(stage_started)
     if dry_run.exit_code:
         timings["total"] = _elapsed_ms(pipeline_started)
@@ -119,33 +131,42 @@ def run_pipeline(
             timings_ms=timings,
         )
     stage_started = perf_counter()
-    execution = run_behave(
-        tags=tags,
-        allure=allure,
-        formatter="pretty",
-        workspace=config,
-    )
+    try:
+        execution = run_behave(
+            tags=tags,
+            allure=allure,
+            formatter="pretty",
+            workspace=config,
+        )
+    except Exception as exc:
+        raise PipelineStageError("execution", exc) from exc
     timings["execution"] = _elapsed_ms(stage_started)
     run_id = getattr(execution, "run_id", "")
     stage_started = perf_counter()
-    reports = generate_quality_reports(
-        config,
-        execution_summary_path=getattr(execution, "execution_summary_path", None),
-        run_id=run_id or None,
-    )
+    try:
+        reports = generate_quality_reports(
+            config,
+            execution_summary_path=getattr(execution, "execution_summary_path", None),
+            run_id=run_id or None,
+        )
+    except Exception as exc:
+        raise PipelineStageError("reporting", exc) from exc
     timings["reporting"] = _elapsed_ms(stage_started)
-    stage_started = perf_counter()
-    allure_report = _generate_allure_html(config, run_id, emit) if allure else None
-    if allure:
-        timings["allure"] = _elapsed_ms(stage_started)
-    timings["total"] = _elapsed_ms(pipeline_started)
-    performance_summary = _write_performance_summary(
-        config,
-        run_id,
-        timings,
-        feature_count=len(compilation.feature_paths),
-        report_count=len(reports),
-    )
+    try:
+        stage_started = perf_counter()
+        allure_report = _generate_allure_html(config, run_id, emit) if allure else None
+        if allure:
+            timings["allure"] = _elapsed_ms(stage_started)
+        timings["total"] = _elapsed_ms(pipeline_started)
+        performance_summary = _write_performance_summary(
+            config,
+            run_id,
+            timings,
+            feature_count=len(compilation.feature_paths),
+            report_count=len(reports),
+        )
+    except Exception as exc:
+        raise PipelineStageError("reporting", exc) from exc
     return PipelineResult(
         tuple(compilation.feature_paths),
         tuple(reports),
@@ -177,6 +198,13 @@ def _write_performance_summary(
         "schema_version": "1.0",
         "framework_version": __version__,
         "run_id": run_id,
+        "project_name": config.model.workspace.project_name,
+        "requirement_name": config.model.workspace.requirement_name,
+        "environment": {
+            "name": config.model.environment.name,
+            "kind": config.model.environment.kind,
+            "base_url": config.model.environment.base_url,
+        },
         "timings_ms": timings_ms,
         "counts": {
             "features": feature_count,

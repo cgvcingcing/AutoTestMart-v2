@@ -7,7 +7,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
-from bdd_framework.application.pipeline import PipelineResult
+from bdd_framework.application.pipeline import PipelineResult, PipelineStageError
 from bdd_framework.application.pipeline import run_pipeline as run_application_pipeline
 from bdd_framework.binding.repository import approve_binding
 from bdd_framework.domain import ArtifactNames, LatestRunManifest
@@ -16,6 +16,7 @@ from bdd_framework.config.workspace import WorkspaceConfigError, load_workspace_
 from bdd_framework.orchestration.models import GateStatus
 from bdd_framework.orchestration import service as orchestration_service
 from bdd_framework.orchestration.service import (
+    approve_execution,
     approve_gate,
     initialize_orchestration,
     load_orchestration_state,
@@ -35,7 +36,7 @@ def _reviewable_workspace(workspace_factory):
         }
     )
     raw_dir = roots["inputs"] / "requirements" / "raw"
-    raw_dir.mkdir(parents=True)
+    raw_dir.mkdir(parents=True, exist_ok=True)
     (raw_dir / "ping.md").write_text("调用 ping 接口时应返回成功。\n", encoding="utf-8")
     (roots["bdd_design"] / "ping.feature").write_text(
         """# language: zh-CN
@@ -424,10 +425,11 @@ def test_ai_pipeline_exit_code_reflects_g9_and_preserves_behave_failure(
 def test_gated_pipeline_records_failure_and_requires_analysis_before_retry(workspace_factory, monkeypatch):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认在测试环境执行当前全部场景")
 
     monkeypatch.setattr(
         "bdd_framework.orchestration.service.run_pipeline",
-        lambda **kwargs: PipelineResult((), (), 1, None),
+        lambda **kwargs: PipelineResult((), (), 1, None, "run-failed"),
     )
     state, result = run_gated_pipeline(workspace)
 
@@ -444,6 +446,131 @@ def test_gated_pipeline_records_failure_and_requires_analysis_before_retry(works
     )
     assert state.retry_analysis_required is False
     assert state.failure_iterations == 1
+    approve_execution(workspace, reviewer="tester", note="确认执行第 1 轮受控重试")
+
+
+def test_execution_approval_is_single_use(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认在测试环境执行当前全部场景")
+    monkeypatch.setattr(
+        "bdd_framework.orchestration.service.run_pipeline",
+        lambda **kwargs: PipelineResult((), (), 0, None),
+    )
+
+    run_gated_pipeline(workspace)
+
+    with pytest.raises(WorkspaceConfigError, match="尚未取得用户确认"):
+        run_gated_pipeline(workspace)
+
+
+def test_execution_approval_is_bound_to_tags_and_allure(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    approve_execution(
+        workspace,
+        reviewer="tester",
+        note="确认执行 smoke 范围并生成 Allure 结果",
+        tags="@smoke",
+        allure=True,
+    )
+    monkeypatch.setattr(
+        "bdd_framework.orchestration.service.run_pipeline",
+        lambda **kwargs: PipelineResult((), (), 0, None),
+    )
+
+    with pytest.raises(WorkspaceConfigError, match="执行范围已变化"):
+        run_gated_pipeline(workspace, tags="@regression", allure=True)
+
+    assert load_orchestration_state(workspace).execution_approval is None
+
+
+def test_execution_approval_is_invalidated_by_workspace_identity_change(workspace_factory):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认当前项目和需求")
+    document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    document["workspace"]["requirement_name"] = "调整后的需求名称"
+    roots["config"].write_text(
+        yaml.safe_dump(document, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    state = refresh_orchestration_state(load_workspace_config())
+
+    assert state.execution_approval is None
+
+
+def test_dry_run_failure_blocks_g5_without_starting_failure_iteration(workspace_factory, monkeypatch):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认执行当前全部场景")
+
+    def fail_dry_run(**kwargs):
+        raise PipelineStageError("dry-run", RuntimeError("step undefined"))
+
+    monkeypatch.setattr("bdd_framework.orchestration.service.run_pipeline", fail_dry_run)
+
+    with pytest.raises(PipelineStageError, match="dry-run"):
+        run_gated_pipeline(workspace)
+
+    state = load_orchestration_state(workspace)
+    assert state.gates["G5"].status == GateStatus.BLOCKED
+    assert state.gates["G9"].status == GateStatus.BLOCKED
+    assert state.last_run_id == ""
+    assert state.retry_analysis_required is False
+
+
+def test_reporting_failure_keeps_g5_passed_and_requires_failure_analysis(
+    workspace_factory,
+    monkeypatch,
+):
+    _, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认执行当前全部场景")
+
+    def fail_reporting(**kwargs):
+        raise PipelineStageError("reporting", RuntimeError("performance evidence write failed"))
+
+    monkeypatch.setattr("bdd_framework.orchestration.service.run_pipeline", fail_reporting)
+
+    with pytest.raises(PipelineStageError, match="reporting"):
+        run_gated_pipeline(workspace)
+
+    state = load_orchestration_state(workspace)
+    assert state.gates["G5"].status == GateStatus.PASSED
+    assert state.gates["G9"].status == GateStatus.BLOCKED
+    assert state.retry_analysis_required is True
+
+
+def test_release_environment_cannot_be_approved_or_executed(workspace_factory):
+    roots, _ = _reviewable_workspace(workspace_factory)
+    document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    document["environment"]["kind"] = "release"
+    roots["config"].write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    workspace = load_workspace_config()
+    _approve_through_data(workspace)
+
+    with pytest.raises(WorkspaceConfigError, match="生产环境"):
+        approve_execution(workspace, reviewer="tester", note="不应允许")
+
+
+def test_environment_change_invalidates_data_side_effect_and_execution_approval(workspace_factory):
+    roots, workspace = _reviewable_workspace(workspace_factory)
+    _approve_through_data(workspace)
+    document = yaml.safe_load(roots["config"].read_text(encoding="utf-8"))
+    document["environment"]["name"] = "test-b"
+    document["environment"]["base_url"] = "https://test-b.example.test"
+    roots["config"].write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+    state = refresh_orchestration_state(load_workspace_config())
+
+    assert state.gates["G1"].status == GateStatus.APPROVED
+    assert state.gates["G2"].status == GateStatus.APPROVED
+    assert state.gates["G3"].status == GateStatus.PASSED
+    assert state.gates["G4"].status == GateStatus.PENDING
+    assert state.gates["G6"].status in {GateStatus.PENDING, GateStatus.NOT_APPLICABLE}
+    assert state.execution_approval is None
 
 
 def test_gated_pipeline_allows_two_controlled_corrections_after_initial_failure(
@@ -452,9 +579,10 @@ def test_gated_pipeline_allows_two_controlled_corrections_after_initial_failure(
 ):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认在测试环境执行当前全部场景")
     monkeypatch.setattr(
         "bdd_framework.orchestration.service.run_pipeline",
-        lambda **kwargs: PipelineResult((), (), 1, None),
+        lambda **kwargs: PipelineResult((), (), 1, None, "run-failed"),
     )
 
     state, _ = run_gated_pipeline(workspace)
@@ -462,11 +590,13 @@ def test_gated_pipeline_allows_two_controlled_corrections_after_initial_failure(
     assert state.gates["G8"].status == GateStatus.PASSED
 
     record_failure_analysis(workspace, cause="首次失败", action="执行第 1 轮受控修正")
+    approve_execution(workspace, reviewer="tester", note="确认执行第 1 轮受控重试")
     state, _ = run_gated_pipeline(workspace)
     assert state.failure_iterations == 1
     assert state.gates["G8"].status == GateStatus.PASSED
 
     record_failure_analysis(workspace, cause="重试仍失败", action="执行第 2 轮受控修正")
+    approve_execution(workspace, reviewer="tester", note="确认执行第 2 轮受控重试")
     state, _ = run_gated_pipeline(workspace)
     assert state.failure_iterations == 2
     assert state.gates["G8"].status == GateStatus.BLOCKED
@@ -477,13 +607,22 @@ def test_gated_pipeline_allows_two_controlled_corrections_after_initial_failure(
 def test_g9_blocks_empty_execution_and_non_isolated_report(workspace_factory, monkeypatch):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认在测试环境执行当前全部场景")
     report = workspace.quality_report_dir() / "summary.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text("ok\n", encoding="utf-8")
     summary = workspace.runtime_root / "runs" / "run-test" / "behave_execution_summary.yaml"
     summary.parent.mkdir(parents=True, exist_ok=True)
     summary.write_text(
-        yaml.safe_dump({"run_id": "run-test", "executions": []}),
+        yaml.safe_dump({
+            "schema_version": "2.0",
+            "framework_version": "2.0.0",
+            "run_id": "run-test",
+            "project_name": workspace.model.workspace.project_name,
+            "requirement_name": workspace.model.workspace.requirement_name,
+            "environment": {"name": "test", "kind": "test", "base_url": "http://127.0.0.1:9"},
+            "executions": [],
+        }),
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -508,6 +647,7 @@ def test_g9_blocks_empty_execution_and_non_isolated_report(workspace_factory, mo
 def test_g9_blocks_unredacted_execution_evidence(workspace_factory, monkeypatch):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认在测试环境执行当前全部场景")
     report = workspace.run_quality_report_dir("run-sensitive") / "summary.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text("generated\n", encoding="utf-8")
@@ -520,6 +660,9 @@ def test_g9_blocks_unredacted_execution_evidence(workspace_factory, monkeypatch)
             "schema_version": "2.0",
             "framework_version": "2.0.0",
             "run_id": "run-sensitive",
+            "project_name": workspace.model.workspace.project_name,
+            "requirement_name": workspace.model.workspace.requirement_name,
+            "environment": {"name": "test", "kind": "test", "base_url": "http://127.0.0.1:9"},
             "executions": [{
                 "run_id": "run-sensitive",
                 "execution_id": "execution-sensitive",
@@ -559,6 +702,7 @@ def test_g9_blocks_unredacted_execution_evidence(workspace_factory, monkeypatch)
 def test_g9_passes_only_for_complete_run_isolated_evidence(workspace_factory, monkeypatch):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
+    approve_execution(workspace, reviewer="tester", note="确认在测试环境执行当前全部场景")
     binding = yaml.safe_load(next(workspace.binding_dir().rglob("*.bindings.yaml")).read_text(encoding="utf-8"))["bindings"][0]
     operation = binding["operations"][0]
     run_id = "run-complete"
@@ -568,6 +712,9 @@ def test_g9_passes_only_for_complete_run_isolated_evidence(workspace_factory, mo
         "schema_version": "2.0",
         "framework_version": "2.0.0",
         "run_id": run_id,
+        "project_name": workspace.model.workspace.project_name,
+        "requirement_name": workspace.model.workspace.requirement_name,
+        "environment": {"name": "test", "kind": "test", "base_url": "http://127.0.0.1:9"},
         "executions": [{
             "run_id": run_id,
             "execution_id": "execution-complete",
@@ -593,10 +740,24 @@ def test_g9_passes_only_for_complete_run_isolated_evidence(workspace_factory, mo
     reports = tuple(report_dir / name for name in names)
     for report in reports:
         report.write_text("complete\n", encoding="utf-8")
+    performance = workspace.run_evidence_dir(run_id) / ArtifactNames.PERFORMANCE_SUMMARY
+    performance.write_text(yaml.safe_dump({
+        "schema_version": "1.0",
+        "framework_version": "2.0.0",
+        "run_id": run_id,
+        "project_name": workspace.model.workspace.project_name,
+        "requirement_name": workspace.model.workspace.requirement_name,
+        "environment": {"name": "test", "kind": "test", "base_url": "http://127.0.0.1:9"},
+        "timings_ms": {},
+        "counts": {},
+    }), encoding="utf-8")
     workspace.latest_run_manifest_path().write_text(yaml.safe_dump(
         LatestRunManifest(
             run_id=run_id,
             execution_summary=str(summary),
+            project_name=workspace.model.workspace.project_name,
+            requirement_name=workspace.model.workspace.requirement_name,
+            environment={"name": "test", "kind": "test", "base_url": "http://127.0.0.1:9"},
             report_dir=str(report_dir),
             reports=[str(path) for path in reports],
         ).model_dump(mode="json")

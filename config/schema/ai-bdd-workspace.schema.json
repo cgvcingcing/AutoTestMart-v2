@@ -369,6 +369,19 @@
     "EnvironmentConfig": {
       "additionalProperties": false,
       "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "test",
+            "release"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
         "base_url": {
           "minLength": 1,
           "title": "Base Url",
@@ -388,6 +401,8 @@
         }
       },
       "required": [
+        "name",
+        "kind",
         "base_url"
       ],
       "title": "EnvironmentConfig",
@@ -915,10 +930,22 @@
           "minLength": 1,
           "title": "Root",
           "type": "string"
+        },
+        "project_name": {
+          "minLength": 1,
+          "title": "Project Name",
+          "type": "string"
+        },
+        "requirement_name": {
+          "minLength": 1,
+          "title": "Requirement Name",
+          "type": "string"
         }
       },
       "required": [
-        "root"
+        "root",
+        "project_name",
+        "requirement_name"
       ],
       "title": "WorkspaceRoots",
       "type": "object"

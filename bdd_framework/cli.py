@@ -9,14 +9,13 @@ from pathlib import Path
 import click
 
 from bdd_framework.application.cleanup import clean_generated_artifacts
-from bdd_framework.application.contract_service import run_contract_checks
 from bdd_framework.application.design_artifacts import generate_design_artifacts
-from bdd_framework.application.execution_service import run_behave
 from bdd_framework.bdd.compiler import compile_bindings
 from bdd_framework.openapi.generator import generate_from_openapi
 from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.orchestration import (
     approve_gate,
+    approve_execution,
     initialize_orchestration,
     load_orchestration_state,
     refresh_orchestration_state,
@@ -25,8 +24,8 @@ from bdd_framework.orchestration import (
     run_gated_pipeline,
 )
 from bdd_framework.orchestration.models import GateStatus
-from bdd_framework.application.pipeline import run_pipeline
 from bdd_framework.application.report_service import generate_quality_reports
+from bdd_framework.application.requirements import record_normalized_requirement
 from bdd_framework.binding.generator import generate_bindings
 from bdd_framework.binding.repository import approve_binding, load_binding_documents
 from bdd_framework.config.workspace import (
@@ -35,8 +34,10 @@ from bdd_framework.config.workspace import (
     configure_workspace,
     export_config_schema,
     load_workspace_config,
+    preflight_workspace_config,
     validate_workspace_inputs,
 )
+from bdd_framework.infrastructure.workspace_lock import workspace_lock
 
 
 def _configure(config: str | None) -> WorkspaceConfig:
@@ -52,7 +53,8 @@ def _with_workspace(function):
         config = ctx.find_root().obj.get("config")
         workspace = _configure(str(config) if config else None)
         ctx.obj["workspace"] = workspace
-        return function(*args, workspace=workspace, **kwargs)
+        with workspace_lock(workspace, ctx.command_path):
+            return function(*args, workspace=workspace, **kwargs)
 
     return wrapped
 
@@ -101,11 +103,31 @@ def ai_group() -> None:
     """Coordinate the Codex-led, human-gated AI automation workflow."""
 
 
+@ai_group.command("preflight")
+@click.option("--json-output", is_flag=True, help="Emit machine-readable JSON.")
+@click.pass_context
+def ai_preflight_command(ctx: click.Context, json_output: bool) -> None:
+    """Inspect all currently discoverable startup prerequisites without writes."""
+    config = ctx.find_root().obj.get("config")
+    if config is None:
+        raise click.ClickException("ai preflight 必须使用 --config 指定 ai-bdd.yaml")
+    result = preflight_workspace_config(config)
+    if json_output:
+        click.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        click.echo(f"preflight: {'passed' if result['valid'] else 'blocked'}")
+        for error in result.get("errors", []):
+            click.echo(f"- {error}")
+    if not result["valid"]:
+        raise SystemExit(2)
+
+
 @ai_group.command("init")
 @click.option("--reset", is_flag=True, help="Start a new orchestration session.")
+@click.option("--reviewer", required=True, help="Single human reviewer identity for this workspace.")
 @_with_workspace
-def ai_init_command(reset: bool, workspace: WorkspaceConfig) -> None:
-    state = initialize_orchestration(workspace, reset=reset)
+def ai_init_command(reset: bool, reviewer: str, workspace: WorkspaceConfig) -> None:
+    state = initialize_orchestration(workspace, reset=reset, reviewer=reviewer)
     click.echo(f"AI orchestration session: {state.session_id}")
     _emit_gate_status(state)
 
@@ -156,6 +178,44 @@ def ai_prepare_command(workspace: WorkspaceConfig) -> None:
     state = prepare_execution_assets(workspace)
     click.echo("reviewable Case/Dataset and candidate Binding assets prepared")
     _emit_gate_status(state)
+
+
+@ai_group.command("record-requirement")
+@click.argument("content_file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+@_with_workspace
+def ai_record_requirement_command(content_file: Path, workspace: WorkspaceConfig) -> None:
+    """Persist Codex-normalized Markdown with current source fingerprints."""
+    path = record_normalized_requirement(workspace, content_file)
+    click.echo(f"normalized requirement: {path}")
+
+
+@ai_group.command("approve-execution")
+@click.option("--reviewer", required=True, help="Registered human reviewer identity.")
+@click.option("--note", required=True, help="Current run scope and side-effect confirmation.")
+@click.option("--tags", help="Behave tag expression approved for this single run.")
+@click.option("--allure/--no-allure", default=False, show_default=True)
+@_with_workspace
+def ai_approve_execution_command(
+    reviewer: str,
+    note: str,
+    tags: str | None,
+    allure: bool,
+    workspace: WorkspaceConfig,
+) -> None:
+    state = approve_execution(
+        workspace,
+        reviewer=reviewer,
+        note=note,
+        tags=tags,
+        allure=allure,
+    )
+    approval = state.execution_approval
+    click.echo(
+        f"execution approved once: project={workspace.model.workspace.project_name}; "
+        f"requirement={workspace.model.workspace.requirement_name}; "
+        f"environment={workspace.model.environment.name}; tags={tags or 'all'}; allure={allure}; "
+        f"reviewer={approval.reviewer if approval else reviewer}"
+    )
 
 
 @ai_group.command("failure-note")
@@ -253,6 +313,7 @@ def binding_approve(
         scenario_id,
         reviewer=reviewer,
         note=note,
+        workspace=workspace,
     )
     click.echo(f"binding confirmed: {scenario_id}; {path}")
 
@@ -289,49 +350,12 @@ def compile_command(allow_unresolved: bool, workspace: WorkspaceConfig) -> None:
         click.echo(f"feature: {path}")
 
 
-@main.command("run")
-@click.option("--tags")
-@click.option("--allure/--no-allure", default=False, show_default=True)
-@_with_workspace
-def run_command(tags: str | None, allure: bool, workspace: WorkspaceConfig) -> None:
-    result = run_behave(tags=tags, allure=allure, workspace=workspace)
-    click.echo(
-        f"run: {result.run_id or 'not-started'}; "
-        f"execution summary: {result.execution_summary_path or 'not-created'}"
-    )
-    if result.exit_code:
-        raise SystemExit(result.exit_code)
-
-
 @main.command("report")
 @click.option("--run-id", help="Generate reports for one isolated run.")
 @_with_workspace
 def report_command(run_id: str | None, workspace: WorkspaceConfig) -> None:
     paths = generate_quality_reports(workspace, run_id=run_id)
     click.echo(f"reports: {len(paths)}")
-
-
-@main.command("contract")
-@click.argument("openapi", required=False, type=click.Path(path_type=Path))
-@click.option("--base-url")
-@click.option("--checks", default="all")
-@_with_workspace
-def contract_command(
-    openapi: Path | None,
-    base_url: str | None,
-    checks: str,
-    workspace: WorkspaceConfig,
-) -> None:
-    result = run_contract_checks(
-        openapi=openapi,
-        base_url=base_url,
-        checks=checks,
-        emit=click.echo,
-        workspace=workspace,
-    )
-    click.echo(f"contract documents: {result.document_count}; summary: {result.summary_path}")
-    if result.exit_code:
-        raise SystemExit(result.exit_code)
 
 
 @main.command("clean")
@@ -345,33 +369,6 @@ def clean_command(dry_run: bool, workspace: WorkspaceConfig) -> None:
     )
     action = "would remove" if dry_run else "removed"
     click.echo(f"{action}: {len(result.affected_paths)} path(s); retained: {result.retained_records}")
-
-
-@main.command("pipeline")
-@click.option("--no-clean", is_flag=True, help="Skip manifest cleanup even when configured.")
-@click.option("--tags")
-@click.option("--allure/--no-allure", default=False, show_default=True)
-@_with_workspace
-def pipeline_command(
-    no_clean: bool,
-    tags: str | None,
-    allure: bool,
-    workspace: WorkspaceConfig,
-) -> None:
-    result = run_pipeline(
-        clean=False if no_clean else None,
-        tags=tags,
-        allure=allure,
-        emit=click.echo,
-        workspace=workspace,
-    )
-    click.echo(
-        f"run: {result.run_id or 'not-started'}; features: {len(result.feature_paths)}; "
-        f"reports: {len(result.report_paths)}; "
-        f"performance: {result.performance_summary_path or 'not-created'}"
-    )
-    if result.behave_exit_code:
-        raise SystemExit(result.behave_exit_code)
 
 
 @main.command("config-schema")

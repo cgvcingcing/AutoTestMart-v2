@@ -33,7 +33,11 @@ paths: {}
         yaml.safe_dump(
             {
                 "version": "2.0",
-                "workspace": {"root": str(tmp_path)},
+                "workspace": {
+                    "root": str(tmp_path),
+                    "project_name": "临时项目",
+                    "requirement_name": "临时需求",
+                },
                 "inputs": {
                     "openapi": ["openapi"],
                     "raw_requirements": ["raw-requirements"],
@@ -45,7 +49,12 @@ paths: {}
                     "normalized_prd": "normalized-prd",
                     "bdd_design_scaffold": "bdd-design-scaffold",
                 },
-                "environment": {"base_url": "http://example.test", "headers": {}},
+                "environment": {
+                    "name": "test",
+                    "kind": "test",
+                    "base_url": "http://example.test",
+                    "headers": {},
+                },
                 "behavior": {"clean_before_run": True},
             },
             allow_unicode=True,

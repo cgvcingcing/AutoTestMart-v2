@@ -54,8 +54,6 @@ class ArtifactNames:
     HUMAN_REPORT = "human_execution_report.md"
     FAILED_CASES = "failed_cases.md"
     UNIFIED_REPORT = "unified_quality_report.md"
-    CONTRACT_NDJSON = "schemathesis.ndjson"
-    CONTRACT_SUMMARY = "schemathesis_summary.md"
     PERFORMANCE_SUMMARY = "performance_summary.yaml"
 
 
@@ -416,10 +414,18 @@ class ExecutionSummary(StrictModel):
     schema_version: Literal["2.0"] = ASSET_SCHEMA_VERSION
     framework_version: str = ""
     run_id: str = Field(min_length=1)
+    project_name: str = Field(min_length=1)
+    requirement_name: str = Field(min_length=1)
+    environment: dict[str, str]
     executions: list[ExecutionRecord] = Field(default_factory=list)
     database_evidence: list[dict[str, Any]] = Field(default_factory=list)
     database_mutation_evidence: list[dict[str, Any]] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_environment_identity(self) -> "ExecutionSummary":
+        _validate_environment_snapshot(self.environment)
+        return self
 
 
 class LatestExecutionPointer(StrictModel):
@@ -429,8 +435,25 @@ class LatestExecutionPointer(StrictModel):
 
 
 class LatestRunManifest(LatestExecutionPointer):
+    project_name: str = Field(min_length=1)
+    requirement_name: str = Field(min_length=1)
+    environment: dict[str, str]
     report_dir: str = Field(min_length=1)
     reports: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_environment_identity(self) -> "LatestRunManifest":
+        _validate_environment_snapshot(self.environment)
+        return self
+
+
+def _validate_environment_snapshot(environment: dict[str, str]) -> None:
+    if set(environment) != {"name", "kind", "base_url"}:
+        raise ValueError("environment 必须且只能包含 name、kind、base_url")
+    if not environment["name"] or not environment["base_url"]:
+        raise ValueError("environment.name 和 environment.base_url 不能为空")
+    if environment["kind"] not in {"test", "release"}:
+        raise ValueError("environment.kind 只允许 test 或 release")
 
 
 def stable_source_id(source: str) -> str:

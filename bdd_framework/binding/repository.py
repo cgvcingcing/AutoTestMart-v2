@@ -12,6 +12,8 @@ from bdd_framework.domain import (
     seal_binding_payload,
 )
 from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
+from bdd_framework.config.workspace import WorkspaceConfig, load_workspace_config
+from bdd_framework.infrastructure.workspace_lock import workspace_lock
 
 
 def load_binding_documents(binding_dir: Path) -> list[tuple[Path, BindingDocument]]:
@@ -54,8 +56,21 @@ def approve_binding(
     *,
     reviewer: str,
     note: str,
+    workspace: WorkspaceConfig | None = None,
 ) -> tuple[Path, ScenarioBinding]:
     """Atomically seal one reviewed Binding with its current executable content."""
+    config = workspace or load_workspace_config()
+    with workspace_lock(config, f"binding approve {scenario_id}"):
+        return _approve_binding_unlocked(binding_dir, scenario_id, reviewer=reviewer, note=note)
+
+
+def _approve_binding_unlocked(
+    binding_dir: Path,
+    scenario_id: str,
+    *,
+    reviewer: str,
+    note: str,
+) -> tuple[Path, ScenarioBinding]:
     matches = [
         (path, document, binding)
         for path, document in load_binding_documents(binding_dir)

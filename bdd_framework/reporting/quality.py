@@ -47,7 +47,8 @@ def write_coverage_summary(
     workspace: WorkspaceConfig | None = None,
 ) -> Path:
     """Write design coverage and mutually exclusive API instance outcomes."""
-    path = _quality_path(path, ArtifactNames.COVERAGE_SUMMARY, workspace)
+    config = workspace or load_workspace_config()
+    path = _quality_path(path, ArtifactNames.COVERAGE_SUMMARY, config)
     instances = _scenario_instances(rows)
     api_instances = _api_instances(instances)
     scenario_count = len(_scenario_ids(rows))
@@ -68,6 +69,8 @@ def write_coverage_summary(
         if row.get("scenario_id") and row.get("binding_status") in {"candidate", "blocked"}
     })
     content = f"""# AI-BDD 质量覆盖报告
+
+{_report_identity(config, rows)}
 
 ## 1. 覆盖概览
 
@@ -110,7 +113,8 @@ def write_execution_report_md(
     workspace: WorkspaceConfig | None = None,
 ) -> Path:
     """Write one human-readable result row per scenario instance."""
-    path = _quality_path(path, ArtifactNames.HUMAN_REPORT, workspace)
+    config = workspace or load_workspace_config()
+    path = _quality_path(path, ArtifactNames.HUMAN_REPORT, config)
     instances = _scenario_instances(rows)
     api_instances = _api_instances(instances)
     table_rows = "\n".join(
@@ -126,6 +130,8 @@ def write_execution_report_md(
         for item in instances
     )
     content = f"""# AI-BDD 执行结果报告
+
+{_report_identity(config, rows)}
 
 ## 1. 场景实例总览
 
@@ -159,7 +165,8 @@ def write_failed_cases_md(
     workspace: WorkspaceConfig | None = None,
 ) -> Path:
     """Write one failure aggregation row per failed scenario instance."""
-    path = _quality_path(path, ArtifactNames.FAILED_CASES, workspace)
+    config = workspace or load_workspace_config()
+    path = _quality_path(path, ArtifactNames.FAILED_CASES, config)
     failed_instances = [item for item in _scenario_instances(rows) if item["final_status"] == "failed"]
     table_rows = "\n".join(
         "| {instance} | {scenario} | {title} | {step} | {root} |".format(
@@ -172,6 +179,8 @@ def write_failed_cases_md(
         for item in failed_instances
     )
     content = f"""# AI-BDD 失败用例聚合
+
+{_report_identity(config, rows)}
 
 失败场景实例数：{len(failed_instances)}
 
@@ -191,7 +200,8 @@ def write_unified_report(
     workspace: WorkspaceConfig | None = None,
 ) -> Path:
     """Write a strict, operation-qualified Requirement-to-Execution dashboard."""
-    path = _quality_path(path, ArtifactNames.UNIFIED_REPORT, workspace)
+    config = workspace or load_workspace_config()
+    path = _quality_path(path, ArtifactNames.UNIFIED_REPORT, config)
     scenario_ids = _scenario_ids(rows)
     api_ids = {
         row["scenario_id"] for row in rows
@@ -242,6 +252,8 @@ def write_unified_report(
     )
     content = f"""# AI-BDD 统一质量报告
 
+{_report_identity(config, rows)}
+
 ## 1. 总览
 
 | 指标 | 数量 |
@@ -285,6 +297,17 @@ def write_unified_report(
 
 def _md(value: Any) -> str:
     return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def _report_identity(config: WorkspaceConfig, rows: list[dict[str, Any]]) -> str:
+    run_ids = sorted({str(row.get("run_id")) for row in rows if row.get("run_id")})
+    run_id = run_ids[0] if len(run_ids) == 1 else "未形成单一 run"
+    return "\n".join((
+        f"- 项目：{config.model.workspace.project_name}",
+        f"- 需求：{config.model.workspace.requirement_name}",
+        f"- 环境：{config.model.environment.name}（{config.model.environment.kind}）",
+        f"- run_id：{run_id}",
+    ))
 
 
 def _quality_path(path: Path | None, name: str, workspace: WorkspaceConfig | None) -> Path:

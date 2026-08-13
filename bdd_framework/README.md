@@ -14,7 +14,6 @@
 | OpenAPI 运行时校验 | `openapi/runtime.py` | openapi-core |
 | 数据库查询、断言与受控变更 | `database/` | SQLAlchemy、PyMySQL、SQLGlot、Tenacity |
 | Behave 支持 | `behave_support/` | Behave、可选 Allure、importlib.resources |
-| 契约测试 | `application/contract_runner.py` | 可选 Schemathesis |
 | AI 草稿 | `ai/` | Template provider、可选 LiteLLM |
 | 脱敏与报告 | `config/redaction.py`、`reporting/` | 薄领域适配层 |
 | 应用编排 | `application/` | 显式 WorkspaceConfig 注入 |
@@ -39,4 +38,7 @@
 - CLI 不从仓库根目录导入运行时实现；正式编排位于应用服务，Click 层只负责参数、输出和退出码。
 - 仓库不保留平行运行入口或仓库级 Behave 资产层。
 - Workspace 配置只接受 `workspace.root`，所有输入与产物目录由该根固定派生。
+- Workspace 同时要求 `project_name`、`requirement_name`；环境要求 `name/kind/base_url`，`kind` 只接受 `test/release`。
+- `ai pipeline` 是唯一正式执行入口；底层 `run_behave()` 和 `run_pipeline()` 是内部应用服务，不是公共 CLI。
+- 所有写入型 CLI 使用同一 workspace 编排锁；同一时间只允许一个任务，同线程内部调用可重入。
 - 配置 JSON Schema 必须通过 `export_config_schema(explicit_path)` 从 Pydantic 模型机械生成。

@@ -4,7 +4,7 @@
 
 - Python 3.11 或更高版本。
 - Python 虚拟环境位于项目仓库外。
-- 正式配置和 `workspace.root` 位于项目仓库外；配置只接受这一种工作区声明方式。
+- 正式配置和 `workspace.root` 位于项目仓库外；一个项目、一个环境、一个需求使用一个 workspace。
 - OpenAPI、需求、设计 Feature、数据和凭据不进入仓库。
 
 ```bash
@@ -13,7 +13,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[dev]'
 ```
 
-`dev` 已包含契约测试、数据库、Excel、报告和测试依赖。发布 wheel 的默认安装只提供 HTTP/BDD 核心能力；生产环境按需安装 `ai`、`contract`、`database`、`excel`、`reporting` 或 `full` extra。
+`dev` 已包含数据库、Excel、报告和测试依赖。发布 wheel 的默认安装只提供 HTTP/BDD 核心能力；按需安装 `ai`、`database`、`excel`、`reporting` 或 `full` extra。
 
 如使用 LiteLLM：
 
@@ -31,7 +31,6 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
   input/
     openapi/
     requirements/raw/
-    requirements/normalized/
     bdd-design/
     data/
 ```
@@ -41,11 +40,13 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 ```yaml
 workspace:
   root: /external/autotestmart
+  project_name: 商城
+  requirement_name: 商品下单
 ```
 
 框架自动派生 `input`、`generated`、`runtime` 和 `reports`，后三个目录不存在时自动创建。工作区模型严格拒绝其他根目录字段，避免同一项目出现两套物理布局。
 
-测试人员只需在 `input/requirements` 和 `input/openapi` 放入需求材料、接口文档；Codex 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
+测试人员在 `input/requirements/raw` 和 `input/openapi` 放入需求材料、接口文档；同一需求材料目录中的文档、原型图和截图都视为同一个需求。Codex 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
 
 复制日常接口测试最小模板：
 
@@ -59,12 +60,16 @@ cp config/templates/ai-bdd-workspace.yaml /external/autotestmart/ai-bdd.yaml
 
 ```yaml
 environment:
+  name: test
+  kind: test
   base_url: https://test.example.com
   headers:
     Authorization: Bearer replace-with-test-token
 ```
 
 直接填写的 token 会保存在该 YAML 中，因此文件不得提交到框架仓库，并应限制本机读取权限。`${TEST_TOKEN}` 只是可选的环境变量写法，不是强制要求。`environment.variables` 也没有内置 `tenant_id`；只有 Case/Dataset 模板明确引用某个业务变量时才需要配置。
+
+`environment.kind` 只接受 `test`、`release`。模板默认为 `test`；缺少该字段时配置校验会一次性报告，Codex 询问环境后补入配置。`release` 表示生产环境，当前版本禁止批准和发起正式请求，不提供强制绕过。
 
 普通 HTTP/HTTPS 不需要配置 TLS。HTTP 不涉及 TLS；当前框架仅用于测试环境，未声明 `transport.tls` 时 HTTPS 默认使用 `verify=false`，证书链、自签名证书和主机证书问题不会阻断执行。该设置不绕过 HTTP 状态、OpenAPI 或业务断言。需要恢复严格校验时，在高级配置中显式设置 `transport.tls.verify: true`，或由环境管理员提供 CA/客户端证书。
 
@@ -92,6 +97,14 @@ $ATM --config "$CFG" prepare
 
 `validate` 校验 v2 配置、路径边界、OpenAPI 文档和 operation 索引。正式配置加载时会自动创建外置 `generated/runtime/reports`，`prepare` 可用于显式初始化。
 
+新项目优先使用只读前置检查：
+
+```bash
+$ATM --config "$CFG" ai preflight --json-output
+```
+
+该命令不创建输出目录，也不打印 token 值。它把当前可发现的配置字段、路径、需求材料、OpenAPI、operation 和鉴权缺失一次列出；用户补充后，Codex 负责更新外置配置或材料，再重新检查。
+
 ### 3.2 生成上游设计脚手架
 
 ```bash
@@ -102,7 +115,9 @@ $ATM --config "$CFG" scaffold /external/autotestmart/input/requirements/raw/requ
 - raw requirement 会生成 clarification、normalized PRD 和 BDD scaffold。
 - normalized PRD 输入只生成 BDD scaffold。
 - Template provider 只复述输入并生成待填结构，标记 `scaffold: true`、`@template-scaffold` 和 `@unresolved`。
-- 图片、原型图等材料必须先在仓库外经 OCR/AI 转成文本；框架不读取仓库内图片。
+- 支持 `.md`、`.txt`、`.pdf`、`.docx`、`.png`、`.jpg`、`.jpeg` 需求材料。Codex 读取时先识别原型图和截图，再用文档补全；发现差异时收集完全部差异，一次交给用户澄清，澄清结果才成为事实。
+- PDF、Word、原型图或截图必须形成一份合并后的规范化 Markdown。Codex 将正文整理好后调用 `ai record-requirement /absolute/path/to/content.md`，框架写入原材料目录的 `normalized/YYYYMMDD-NN.md`，同日按 `01`、`02` 自增，读取时使用编号最新的一份。
+- 规范化文件记录全部原材料的 SHA-256。新增或修改任何材料后旧版本自动过期，必须按“先图后文”重新整理并生成新编号。
 - scaffold 位于 `<workspace>/generated`，必须经人工评审后复制或发布到 `inputs.bdd_design` 指向的目录，不能直接执行。
 
 ### 3.3 生成 OpenAPI 执行资产
@@ -159,14 +174,9 @@ $ATM --config "$CFG" compile
 
 默认阻断 candidate、blocked、unresolved、缺失资产、identity 不一致和未解决 Dataset。仅调试时可使用 `--allow-unresolved`，不得作为正式口径。
 
-### 3.6 执行
+### 3.6 dry-run 与正式执行
 
-```bash
-$ATM --config "$CFG" run
-$ATM --config "$CFG" run --tags '@smoke'
-$ATM --config "$CFG" run --allure
-$ATM --config "$CFG" run --no-allure
-```
+正式执行只允许通过 `ai pipeline`。它先编译并执行 Behave `dry-run`，检查 Feature、步骤定义、Binding、Case、Dataset、变量和命令能否组成可运行计划；`dry-run` 不发送 HTTP 请求，也不验证测试数据在真实环境中是否存在或符合业务条件。数据缺失或值错误可能在 compile 阶段被发现，也可能只能在正式请求和业务断言阶段暴露。
 
 - CLI 从 wheel 内的 `bdd_framework.behave_support` 安装通用 hooks/steps，不依赖仓库级运行资产。
 - requests.Session 应用连接池、timeout、Retry、TLS、client certificate、proxy 和 trust_env 策略，并在同一正式 run 的 Scenario 间复用；Scenario 参数仍逐场景隔离。
@@ -176,7 +186,7 @@ $ATM --config "$CFG" run --no-allure
 - 每个 operation 生成独立 `execution_id`；请求构造失败也保留带 `error_stage` 的 Execution 记录。
 - 每次正式执行生成独立 `run_id`，Execution summary、Allure results 和质量报告均按 run 隔离；持久化使用同目录临时文件和原子替换。
 - Case/Dataset 和静态 YAML/JSON/CSV/Excel 数据源在同一 run 内只校验加载一次；含 `sql_query` 的动态数据源按 Operation 重新读取。OpenAPI index 与每个 source 的运行时 validator 在同一 run 内复用。
-- `runtime/runs/<run_id>/performance_summary.yaml` 记录 Pipeline 阶段耗时；Execution 的 `timings_ms` 记录 Operation 内部耗时，字段均为非敏感统计元数据。
+- `runtime/runs/<run_id>/performance_summary.yaml` 只在正式 run 开始后记录 pipeline 阶段耗时；Execution 的 `timings_ms` 记录 Operation 内部耗时，字段均为统计元数据。
 - `security.redaction.include_response_body=false` 时不写入响应体；开启时，响应头和响应体都会脱敏，脱敏后超出 `max_response_body_bytes` 的响应只保留大小与摘要，二进制只保留元数据。
 - 默认不启用 Allure；安装 `autotestmart[reporting]` 后使用 `--allure` 显式生成外置 Allure results，`--no-allure` 用于明确关闭。
 
@@ -196,20 +206,11 @@ $ATM --config "$CFG" report --run-id RUN_ID # 指定隔离 run
 - `failed_cases.md`
 - `unified_quality_report.md`
 
-`run` 在 summary 完整存在后更新 `runtime/latest-execution.yaml`；`report` 始终把正式报告写入 `quality_reports/runs/<run_id>/`，六类报告全部完成后才更新 `quality_reports/latest-run.yaml`。缺少 summary 时直接失败，不生成伪 `not_run` 报告。
+正式执行在 summary 完整存在后更新 `runtime/latest-execution.yaml`；`report` 始终把正式报告写入 `quality_reports/runs/<run_id>/`，六类报告全部完成后才更新 `quality_reports/latest-run.yaml`。缺少 summary，或 summary、项目、需求、环境、run_id 与当前 workspace 不一致时直接失败。
 
 报告分三层：Scenario ID 统计设计覆盖；Scenario Instance 按 Outline example 独立统计且最终状态互斥；Operation 行保留请求、响应、断言和完整 execution identity。Binding 与 Execution 只按完整严格键关联，不使用场景名或 case 名猜测。
 
-### 3.8 Schemathesis
-
-```bash
-$ATM --config "$CFG" contract
-$ATM --config "$CFG" contract --checks all
-```
-
-Schemathesis 是补充式契约探索，不替代人工确认的业务 Binding。`environment.base_url` 和 `contract --base-url` 使用同一安全门禁，均不得包含 userinfo、query 或 fragment。控制台命令中的 header 值、URL userinfo 与敏感 query/fragment 参数会脱敏，NDJSON 写入外置报告目录。
-
-### 3.9 清理
+### 3.8 清理
 
 ```bash
 $ATM --config "$CFG" clean --dry-run
@@ -218,20 +219,17 @@ $ATM --config "$CFG" clean
 
 只处理 manifest 中登记、位于 `<workspace>/generated`、`<workspace>/runtime` 或 `<workspace>/reports` 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 猜测删除；审计保留期结束后应按项目批准的归档/删除流程处置。
 
-## 4. 推荐执行顺序
+## 4. Codex 正式闭环
 
-```text
-validate → prepare → scaffold（可选）→ 人工评审设计态 Gherkin
-→ generate → binding generate → 人工填写 operations → binding approve
-→ binding validate → compile → run → report → contract（可选）
-```
+新项目可以直接对 Codex 说：“使用 `/external/autotestmart/ai-bdd.yaml` 开始这个需求的接口测试。”配置和材料已经齐全时直接进入门禁；未齐全时，Codex 根据 `ai preflight` 一次列出缺失项，用户回复后自动补齐其有权修改的配置内容。
 
-### 4.1 Codex AI 多轮闭环
+当前正式支持 Codex 交互。核心协议和执行引擎不依赖 Codex 专用格式，未来可以替换交互 AI；普通 CLI 不会自行完成需求分析、澄清和人工确认，也不会绕开门禁执行另一条 pipeline。
 
-在 Codex 对话中提出“读取该 workspace 的需求和接口文档并完成接口自动化测试”等目标后，项目 `AGENTS.md` 会路由到 `autotestmart-ai-orchestrator` Skill。确定性命令顺序为：
+确定性命令顺序为：
 
 ```bash
-$ATM --config "$CFG" ai init
+$ATM --config "$CFG" ai preflight --json-output
+$ATM --config "$CFG" ai init --reviewer '<测试人员>'
 $ATM --config "$CFG" ai status --json-output
 # Codex 分析并提问；测试人员明确确认后：
 $ATM --config "$CFG" ai approve G1 --reviewer '<测试人员>' --note '<需求确认结论>'
@@ -242,6 +240,8 @@ $ATM --config "$CFG" ai prepare
 $ATM --config "$CFG" ai refresh
 # Codex 基于明确证据修正 referenced Case/Dataset；测试人员确认后：
 $ATM --config "$CFG" ai approve G4 --reviewer '<测试人员>' --note '<数据证据与差异>'
+$ATM --config "$CFG" ai approve-execution --reviewer '<测试人员>' \
+  --note '<确认项目、需求、test 环境、场景范围和副作用>'
 $ATM --config "$CFG" ai pipeline
 ```
 
@@ -249,7 +249,13 @@ $ATM --config "$CFG" ai pipeline
 `ai status --json-output` 中的 `last_refresh_duration_ms` 是最近一次门禁刷新耗时；正式 run 的阶段和 Operation 耗时分别见 `performance_summary.yaml` 与 Execution `timings_ms`。
 对于已经通过 G9 的会话，`ai refresh` 会重新校验 `last_run_id` 对应的 Execution summary、`latest-run`、六类 run 隔离报告和内容指纹；证据缺失或被改写会立即阻断 G9。`ai pipeline` 在 G9 blocked 时返回非零退出码，即使 Behave 本身返回 0。
 
-如果存在非只读/未知 HTTP operation、数据库写能力或 database mutation，G6 还需要单独人工确认。带 `--tags` 的部分执行不会通过完整闭环 G9。失败后先执行：
+如果存在非只读/未知 HTTP operation、数据库写能力或 database mutation，G6 还需要单独人工确认。每次正式执行都要重新执行 `ai approve-execution`，确认只能使用一次；失败重跑也要重新确认。确认绑定当前需求、OpenAPI、设计、Binding、数据、环境、副作用、`--tags` 和 `--allure`。批准时使用了这些参数，执行时必须原样提供。带 `--tags` 的部分执行不会通过完整闭环 G9。
+
+同一 workspace 的写入型 CLI 同一时间只允许一个任务，活动锁会报告 PID、操作和开始时间，进程消失后的旧锁自动恢复。当前不规划多 workspace 并行，也不提供并发压测；业务场景中“100 个用户同时下单”仍是同一需求、同一 workspace，但当前框架不负责生成这类并发负载。
+
+环境名称、`kind` 或 `base_url` 改变后，G1/G2/G3 保留，G4/G5/G6/G9 和当次执行确认失效。若新环境没有副作用，刷新后 G6 回到 `not_applicable`；否则必须重新授权。
+
+失败后先执行：
 
 ```bash
 $ATM --config "$CFG" ai failure-note \
@@ -266,15 +272,19 @@ $ATM --config "$CFG" ai failure-note \
 | --- | --- |
 | 未指定配置 | 使用 `--config` 或 `AI_BDD_CONFIG` |
 | 配置或 root 在仓库内 | 移到仓库外 |
-| workspace 出现未声明字段 | 只保留必填的 `workspace.root` |
+| workspace 出现未声明字段 | 只保留 `root/project_name/requirement_name` |
+| 缺少需求材料 | 当前不支持敏捷接口测试；补充至少一种正式需求材料 |
+| 材料路径存在但目录为空 | 修正路径或补充 PRD、需求说明、验收说明、原型图或截图 |
+| 规范化需求过期 | 原始图片、PDF、Word 或同目录材料已变化，重新生成 `normalized/YYYYMMDD-NN.md` |
 | OpenAPI 重复 operationId | 在同一 source 内修正规范；跨 source 使用完整 identity |
 | 无 Scenario ID 或 Scope | 修订设计态 Gherkin |
 | confirmed 失效 | OpenAPI、设计、候选或 examples 已变化；先重新执行 `ai prepare`，再重新评审 Binding 和测试数据 |
 | Case/Dataset identity 不一致 | 重新生成资产并修正 Binding |
 | `unresolved_fields` 非空 | 从外部数据或人工评审提供明确值 |
 | 请求未发出 | 检查 StrictUndefined、TLS、代理和外部数据 |
-| 无 Schemathesis | 在当前外置 Python 环境安装 `autotestmart[contract]`；仓库开发环境可安装 `.[dev]` |
+| `environment.kind=release` | 当前版本禁止正式执行，改用已确认的测试环境 |
+| 正式执行确认失效 | 资产、环境或执行参数已变化，重新执行 `ai approve-execution` |
 
 ## 6. 入口约束
 
-`autotestmart` Click CLI 是唯一正式入口；正式编排位于包内应用服务，CLI 只承担参数解析、用户输出和退出码转换。仓库不提供平行入口或业务运行资产层。
+`autotestmart` Click CLI 是唯一机器入口，`autotestmart ai pipeline` 是唯一正式执行入口。正式编排位于包内应用服务，CLI 只承担确定性状态、校验、生成、执行、报告和退出码转换。仓库不提供普通 `run`、普通 `pipeline`、`contract` 或平行业务入口。

@@ -18,6 +18,8 @@ class ConfigModel(BaseModel):
 
 class WorkspaceRoots(ConfigModel):
     root: str = Field(min_length=1)
+    project_name: str = Field(min_length=1)
+    requirement_name: str = Field(min_length=1)
 
 
 class InputConfig(ConfigModel):
@@ -43,6 +45,8 @@ class OutputConfig(ConfigModel):
 
 
 class EnvironmentConfig(ConfigModel):
+    name: str = Field(min_length=1)
+    kind: Literal["test", "release"]
     base_url: str = Field(min_length=1)
     headers: dict[str, str] = Field(default_factory=dict)
     variables: dict[str, Any] = Field(default_factory=dict)
@@ -64,7 +68,7 @@ class RetryConfig(ConfigModel):
     total: int = Field(default=2, ge=0, le=10)
     backoff_factor: float = Field(default=0.5, ge=0)
     allowed_methods: list[str] = Field(
-        default_factory=lambda: ["GET", "PUT", "DELETE", "OPTIONS", "TRACE"]
+        default_factory=lambda: ["GET", "HEAD", "OPTIONS", "TRACE"]
     )
     statuses: list[int] = Field(default_factory=lambda: [429, 502, 503, 504])
 

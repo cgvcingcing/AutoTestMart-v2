@@ -1,6 +1,6 @@
 # AutoTestMart-v2
 
-AutoTestMart-v2 是一个“业务资产全部外置、人工确认 Binding、按 OpenAPI operation 严格追踪”的 API BDD 自动化框架。
+AutoTestMart-v2 是一套由 AI 交互驱动、人工确认关键事实、按 OpenAPI operation 严格追踪的 API BDD 自动化框架。当前正式交互端只支持 Codex；门禁状态、资产契约、编译、执行和报告属于独立核心，不写死 Codex，后续可接入其他交互 AI。
 
 ## 架构
 
@@ -50,10 +50,9 @@ scenario_id
 - requests.Session + urllib3 Retry：连接池、超时、重试、TLS、代理。
 - RapidFuzz：可解释的候选 operation 排序。
 - Click：统一 CLI。
-- Schemathesis：补充式契约测试。
 - SQLAlchemy + PyMySQL：MySQL 连接池、JDBC 实例地址转换和绑定参数 SQL。
 - SQLGlot + Tenacity：跨库表 SQL AST 权限门禁、受控 INSERT/UPDATE/DELETE 和最终一致性轮询。
-- Template provider / 可选 LiteLLM：生成待人工评审的上游草稿。
+- AI 草稿适配接口：保留可替换边界；当前正式闭环由 Codex 负责需求理解、提问、设计建议和失败分析。
 
 Template provider 只生成结构化脚手架，不声称理解需求，也不会绕过人工确认。
 
@@ -77,7 +76,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[dev]'
 ```
 
-`dev` 用于本仓库开发与完整回归。发布 wheel 的默认安装只包含 HTTP/BDD 核心能力；按实际用途选择 `ai`、`contract`、`database`、`excel`、`reporting` 或 `full` extra，避免把非必需运行时装入核心环境。
+`dev` 用于本仓库开发与完整回归。发布 wheel 的默认安装只包含 HTTP/BDD 核心能力；按实际用途选择 `ai`、`database`、`excel`、`reporting` 或 `full` extra，避免把非必需运行时装入核心环境。`ai` extra 只保留适配能力，不代表已正式支持其他 AI 宿主。
 
 需要执行数据库查询、断言或受控数据准备/清理时，安装数据库扩展；需要运行 MySQL 容器集成测试时，再安装测试扩展：
 
@@ -103,19 +102,25 @@ cp config/templates/ai-bdd-workspace.yaml /absolute/path/to/workspace/ai-bdd.yam
 
 配置版本为 `2.0`；完整约束见 `config/schema/ai-bdd-workspace.schema.json`。
 
-最简可校验配置至少声明 workspace、OpenAPI 输入和执行环境：
+正式闭环配置必须声明项目、需求、OpenAPI、需求材料和环境：
 
 ```yaml
 version: "2.0"
 workspace:
   root: /absolute/path/to/autotestmart-workspace
+  project_name: 商城
+  requirement_name: 商品下单
 inputs:
   openapi: [openapi]
+  raw_requirements: [requirements/raw]
+  bdd_design: [bdd-design]
 environment:
+  name: test
+  kind: test
   base_url: https://test.example.com
 ```
 
-框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`；其他 workspace 路径字段会被严格拒绝。完整 AI-BDD 闭环还应按最小模板声明需求材料和设计态 Gherkin 输入。
+框架从该目录自动派生 `input`、`generated`、`runtime` 和 `reports`；其他 workspace 路径字段会被严格拒绝。`kind` 只接受 `test` 或 `release`，默认模板使用 `test`；当前版本对 `release` 一律禁止正式 HTTP 执行，也没有强制绕过参数。
 
 ## 权威 CLI
 
@@ -126,27 +131,15 @@ ATM=/absolute/path/to/venvs/autotestmart-v2/bin/autotestmart
 CFG=/absolute/path/to/workspace/ai-bdd.yaml
 ```
 
-```bash
-$ATM --config "$CFG" validate
-$ATM --config "$CFG" prepare
-$ATM --config "$CFG" scaffold
-$ATM --config "$CFG" generate
-$ATM --config "$CFG" binding generate
-# 人工填写 operations/effect 后，以当前内容指纹原子确认 Binding
-$ATM --config "$CFG" binding approve SCN-PRODUCT-001 --reviewer tester --note '接口、数据、断言与副作用已核对'
-$ATM --config "$CFG" binding validate
-$ATM --config "$CFG" compile
-$ATM --config "$CFG" run
-$ATM --config "$CFG" report
-$ATM --config "$CFG" contract
-$ATM --config "$CFG" clean --dry-run
-$ATM --config "$CFG" pipeline
-```
+正式执行只有 `ai pipeline` 一个入口。`validate`、`generate`、`binding`、`compile`、`report` 和 `clean` 是 Codex 在闭环中调用的确定性工具，不构成另一条普通 pipeline。
 
-Codex 交互式闭环使用受门禁保护的 `ai` 命令组：
+在 Codex 中可以直接说：“使用 `/absolute/path/to/workspace/ai-bdd.yaml` 开始这个需求的接口测试。”Codex 先执行只读前置检查，将当前可发现的缺失项一次列完；用户补充后，由 Codex 更新外置配置或材料并重新检查。
+
+对应的受门禁命令为：
 
 ```bash
-$ATM --config "$CFG" ai init
+$ATM --config "$CFG" ai preflight --json-output
+$ATM --config "$CFG" ai init --reviewer tester
 $ATM --config "$CFG" ai status --json-output
 $ATM --config "$CFG" ai refresh  # 外置输入、Binding 或数据被人工修改后显式刷新
 $ATM --config "$CFG" ai approve G1 --reviewer tester --note '需求澄清完成'
@@ -154,6 +147,7 @@ $ATM --config "$CFG" ai approve G2 --reviewer tester --note '测试设计已评�
 $ATM --config "$CFG" ai prepare
 # 人工填写 Binding 后执行 binding approve；基于结构化 evidence 修正测试数据
 $ATM --config "$CFG" ai approve G4 --reviewer tester --note '测试数据证据已核对'
+$ATM --config "$CFG" ai approve-execution --reviewer tester --note '确认在 test 环境执行当前全部场景'
 $ATM --config "$CFG" ai pipeline
 ```
 
@@ -161,7 +155,7 @@ $ATM --config "$CFG" ai pipeline
 状态中的 `last_refresh_duration_ms` 记录最近一次门禁派生计算耗时，可与 run 级 `performance_summary.yaml` 一起定位慢阶段。
 已通过 G9 的会话在 `ai refresh` 时还会重新校验当前 `last_run_id` 的 Execution summary、`latest-run` 和六类报告及其内容指纹；证据缺失或被修改会使 G9 转为 blocked。`ai pipeline` 只有在 Behave 与 G9 均成功时才返回零退出码。
 
-失败重试前必须使用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
+每次正式执行都需要新的 `ai approve-execution`，失败后的重跑也不复用旧确认。确认与当前需求、OpenAPI、设计、Binding、数据、环境、副作用、`--tags` 和 `--allure` 绑定，使用一次即失效。失败重试前还必须用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
 
 `generate` 只生成 Case/Dataset，不生成 Feature；`scaffold` 生成待评审需求/BDD 草稿。可执行 Feature 只能由 `compile` 根据 confirmed Binding 生成。
 
@@ -176,6 +170,8 @@ $ATM --config "$CFG" ai pipeline
 - Case 不嵌入响应 Schema；运行时从外置原始 OpenAPI 读取并由 openapi-core 校验。
 - Spring/Java 兼容默认关闭；启用时只转换运行时副本，nullable 仅接受 `Schema.property` 精确白名单，不按描述文本猜测。
 - 所有持久化执行证据在写入前递归脱敏。
+- 同一 workspace 同一时间只允许一个写入型 Codex 编排任务；过期进程锁会自动恢复。这里限制的是编排任务，不是单次测试中的并发用户数；当前版本不提供并发压测能力。
+- 环境名称、`kind` 或 `base_url` 变化后，G1/G2/G3 保留，G4/G5/G6/G9 和当次执行确认失效；无副作用时 G6 刷新为 `not_applicable`。
 - 每次正式执行生成独立 `run_id`；`latest-execution.yaml` 指向最新 Execution，完整报告生成后 `latest-run.yaml` 才指向对应 run。
 - 正式 run 内复用已校验的 Case/Dataset、静态外部数据、OpenAPI operation index/validator 和 HTTP Session；`sql_query` 数据源仍按 Operation 动态读取，避免缓存陈旧数据库结果。
 - `runtime/runs/<run_id>/performance_summary.yaml` 记录预检、资产生成、编译、dry-run、执行和报告阶段耗时；每条 Execution 记录 Case/Dataset 加载、请求构造、HTTP、响应解析和 OpenAPI 校验耗时，不保存业务值。

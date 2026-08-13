@@ -185,7 +185,7 @@ scenario_id + operation_sequence + complete operation identity + case_id + datas
 
 请求构造失败仍记录 Execution，`error_stage=request_prepare`；敏感 header、Cookie、query、body 和异常文本在持久化前脱敏。
 
-成功 Operation 的 `timings_ms` 只保存 Case/Dataset 加载、请求构造、HTTP、响应解析、OpenAPI 校验和总耗时，不包含请求值或响应内容。Pipeline 另在 run 目录生成 `performance_summary.yaml`，用于区分预检、资产生成、编译、dry-run、正式执行和报告耗时。
+成功 Operation 的 `timings_ms` 只保存 Case/Dataset 加载、请求构造、HTTP、响应解析、OpenAPI 校验和总耗时，不包含请求值或响应内容。正式 run 在 run 目录生成 `performance_summary.yaml`，用于区分预检、编译、dry-run、正式执行和报告耗时；dry-run 失败时不会形成正式 run 或性能文件。
 
 `run_id` 隔离不同正式执行。`response_body` 是受策略控制的可选证据：`include_response_body=false` 时字段不持久化；超过大小上限或为二进制时只保存元数据和 SHA-256。响应 header 与响应 body 使用同一递归脱敏边界。正式 run 的 Execution、质量报告和 Allure 证据在 manifest 中登记为 `cleanup: false`，普通 `clean` 不删除；由项目的数据保留制度在归档、审计期结束后显式处置。
 
@@ -208,3 +208,7 @@ Scenario Instance 最终状态互斥：`failed/broken` 优先于 `skipped`；全
 - StrictUndefined 缺变量时不发送请求。
 - HTTP 成功但断言失败时场景仍为 failed。
 - e2e_pending 不并入 API passed/failed。
+- G5 只表示资产一致性校验、compile 和 dry-run 通过，不包含正式 HTTP 执行结果。
+- 每次正式执行必须消费一份与资产、环境、副作用、tags 和 Allure 参数一致的一次性人工确认。
+- `environment.kind=release` 禁止正式执行。
+- G9 要求 Execution summary、performance summary、latest-run 和六类 run 隔离报告的项目、需求、环境及 run_id 一致。
