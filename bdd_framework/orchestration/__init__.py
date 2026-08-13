@@ -1,4 +1,4 @@
-"""Persistent, gate-driven coordination between Codex and deterministic execution."""
+"""Persistent, gate-driven coordination between the AI orchestration layer and deterministic execution."""
 
 from bdd_framework.orchestration.service import (
     approve_execution,

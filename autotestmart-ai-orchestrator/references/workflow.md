@@ -1,4 +1,4 @@
-# Codex 全链路工作流
+# AI 编排层全链路工作流
 
 固定主链路：
 
@@ -24,7 +24,7 @@ AI 读取 Skill
 
 - 同一 workspace 中的全部需求材料视为同一需求。存在原型图或截图时先图后文：从图片识别方案、需求点、功能点、范围、对象、预期效果和异常场景，再用文档补充。
 - 图与文不一致时先收集所有差异，再一次输出给用户澄清；澄清结果替代冲突材料成为当前事实。
-- PDF、Word、原型图或截图需要生成一份合并后的规范化正文。将 Codex 整理好的临时 Markdown 交给：
+- PDF、Word、原型图或截图需要生成一份合并后的规范化正文。将 AI 整理好的临时 Markdown 交给：
 
   ```bash
   autotestmart --config "$CFG" ai record-requirement /absolute/path/to/content.md
@@ -57,7 +57,7 @@ AI 读取 Skill
 autotestmart --config "$CFG" ai prepare
 ```
 
-该命令生成 Case/Dataset 和 candidate Binding。Codex应逐场景比对需求、Gherkin、完整 OpenAPI operation identity 和 operation effect，提出推荐但不得自行 confirmed。测试人员填写 operations 后执行 `binding approve <SCENARIO_ID> --reviewer ... --note ...` 原子生成 reviewed_fingerprint；随后执行 `ai refresh`，再用只读 `ai status` 核对 G3。
+该命令生成 Case/Dataset 和 candidate Binding。AI 应逐场景比对需求、Gherkin、完整 OpenAPI operation identity 和 operation effect，提出推荐但不得自行 confirmed。测试人员填写 operations 后执行 `binding approve <SCENARIO_ID> --reviewer ... --note ...` 原子生成 reviewed_fingerprint；随后执行 `ai refresh`，再用只读 `ai status` 核对 G3。
 
 OpenAPI 或设计输入发生变化后，旧的 prepared 资产版本会自动失效；必须重新执行 `ai prepare`，再重新评审 Binding 和受影响的 Case/Dataset。
 
@@ -96,7 +96,7 @@ autotestmart --config "$CFG" ai pipeline
 
 该入口复用已评审 Case/Dataset，不重新生成覆盖人工修正；并强制检查 G0-G8、编译和 dry-run。
 
-同一 workspace 同时只允许一个写入型 Codex 任务。锁限制编排，不代表支持模拟并发用户；当前不增加并发压测和多 workspace 调度。
+同一 workspace 同时只允许一个写入型 AI 编排任务。锁限制编排，不代表支持模拟并发用户；当前不增加并发压测和多 workspace 调度。
 
 ## 7. 失败分析与有限迭代
 

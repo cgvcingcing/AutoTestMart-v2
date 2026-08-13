@@ -17,8 +17,8 @@
 | OpenAPI 运行时校验 | 完成 | openapi-core 校验 prepared request/response |
 | 执行证据 | 完成 | operation 级 execution_id、run_id 隔离、请求前失败留证、camelCase/suffix token 与响应头/体递归脱敏、响应体保留策略 |
 | 报告 | 完成 | Scenario ID/Instance/Operation 三层口径、实例最终状态互斥、严格追踪键、原子写入 |
-| CLI | 完成 | `ai pipeline` 是唯一正式执行入口；底层生成、Binding、编译、报告与清理命令供 Codex 确定性调用；无普通 run/pipeline/contract |
-| Codex AI 编排闭环 | 完成 | `preflight/init/refresh/prepare/approve/approve-execution/pipeline/failure-note/status`；G0-G9；单评审人和一次性执行确认 |
+| CLI | 完成 | `ai pipeline` 是唯一正式执行入口；底层生成、Binding、编译、报告与清理命令供 AI 编排层确定性调用；无普通 run/pipeline/contract |
+| AI 编排闭环 | 完成 | `preflight/init/refresh/prepare/approve/approve-execution/pipeline/failure-note/status`；G0-G9；单评审人和一次性执行确认 |
 | 需求材料规范化 | 完成 | 支持文档、PDF、Word、原型图和截图；合并生成 `normalized/YYYYMMDD-NN.md`；原材料哈希变化自动失效 |
 | 环境门禁 | 完成 | `test/release`；release 禁止正式执行；环境变化使 G4/G5/G6/G9 和执行确认失效 |
 | Workspace 编排锁 | 完成 | 同一 workspace 同时只允许一个写入任务；锁可重入、可报告占用者并恢复失效进程锁 |
@@ -34,7 +34,7 @@
 | --- | --- | --- | --- |
 | 真实业务基准链路复验 | P0 | 2026-07-15 首次真实链路已执行但 G9 blocked | 修复后的 Requirement→Execution 可重复运行，业务、契约、环境和框架问题分层，报告统计一致 |
 | AI 多轮交互式全链路编排持续验证 | P0 | 已完成首轮真实需求和接口文档验证 | 持续复验完整闭环；全过程保留人工门禁、run identity、证据、差异和迭代记录 |
-| AI Skill 跨宿主适配 | P1 | 需要在 Codex 之外复用同一闭环 | 保持仓库 Skill 单一事实源，为目标宿主增加发现/安装 adapter；不复制漂移的 Skill 内容 |
+| AI Skill 跨宿主适配 | 完成 | 已同时支持 Codex（AGENTS.md + agents/openai.yaml）和 Claude Code（CLAUDE.md + agents/claude.yaml）；Skill 内容单一事实源，两套宿主共用同一 SKILL.md |
 | 密钥系统集成 | P1 | 环境不再允许普通环境变量 | provider/adapter 不把密钥写入配置或日志 |
 | 独立 E2E 层 | P1 | 需要消费 e2e_pending | API 与 E2E 独立 Binding、执行和结果口径 |
 | Binding Schema 发布 | P2 | 外部编辑器需要提示 | 从 Pydantic 模型导出并纳入兼容策略 |

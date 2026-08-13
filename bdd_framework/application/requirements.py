@@ -1,4 +1,4 @@
-"""Persist one Codex-normalized requirement record beside its source materials."""
+"""Persist one AI-normalized requirement record beside its source materials."""
 
 from __future__ import annotations
 

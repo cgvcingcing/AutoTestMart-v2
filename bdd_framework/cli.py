@@ -184,7 +184,7 @@ def ai_prepare_command(workspace: WorkspaceConfig) -> None:
 @click.argument("content_file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
 @_with_workspace
 def ai_record_requirement_command(content_file: Path, workspace: WorkspaceConfig) -> None:
-    """Persist Codex-normalized Markdown with current source fingerprints."""
+    """Persist AI-normalized Markdown with current source fingerprints."""
     path = record_normalized_requirement(workspace, content_file)
     click.echo(f"normalized requirement: {path}")
 

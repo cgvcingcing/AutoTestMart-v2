@@ -1,4 +1,4 @@
-"""Versioned orchestration state shared by Codex and AutoTestMart CLI."""
+"""Versioned orchestration state shared by the AI orchestration layer and AutoTestMart CLI."""
 
 from __future__ import annotations
 

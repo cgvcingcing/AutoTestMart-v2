@@ -46,7 +46,7 @@ workspace:
 
 框架自动派生 `input`、`generated`、`runtime` 和 `reports`，后三个目录不存在时自动创建。工作区模型严格拒绝其他根目录字段，避免同一项目出现两套物理布局。
 
-测试人员在 `input/requirements/raw` 和 `input/openapi` 放入需求材料、接口文档；同一需求材料目录中的文档、原型图和截图都视为同一个需求。Codex 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
+测试人员在 `input/requirements/raw` 和 `input/openapi` 放入需求材料、接口文档；同一需求材料目录中的文档、原型图和截图都视为同一个需求。AI 完成需求澄清并经 G2 确认后，再把设计态 Gherkin 写入 `input/bdd-design`，该目录不要求测试人员预先准备业务用例。
 
 复制日常接口测试最小模板：
 
@@ -69,7 +69,7 @@ environment:
 
 直接填写的 token 会保存在该 YAML 中，因此文件不得提交到框架仓库，并应限制本机读取权限。`${TEST_TOKEN}` 只是可选的环境变量写法，不是强制要求。`environment.variables` 也没有内置 `tenant_id`；只有 Case/Dataset 模板明确引用某个业务变量时才需要配置。
 
-`environment.kind` 只接受 `test`、`release`。模板默认为 `test`；缺少该字段时配置校验会一次性报告，Codex 询问环境后补入配置。`release` 表示生产环境，当前版本禁止批准和发起正式请求，不提供强制绕过。
+`environment.kind` 只接受 `test`、`release`。模板默认为 `test`；缺少该字段时配置校验会一次性报告，AI 询问环境后补入配置。`release` 表示生产环境，当前版本禁止批准和发起正式请求，不提供强制绕过。
 
 普通 HTTP/HTTPS 不需要配置 TLS。HTTP 不涉及 TLS；当前框架仅用于测试环境，未声明 `transport.tls` 时 HTTPS 默认使用 `verify=false`，证书链、自签名证书和主机证书问题不会阻断执行。该设置不绕过 HTTP 状态、OpenAPI 或业务断言。需要恢复严格校验时，在高级配置中显式设置 `transport.tls.verify: true`，或由环境管理员提供 CA/客户端证书。
 
@@ -103,7 +103,7 @@ $ATM --config "$CFG" prepare
 $ATM --config "$CFG" ai preflight --json-output
 ```
 
-该命令不创建输出目录，也不打印 token 值。它把当前可发现的配置字段、路径、需求材料、OpenAPI、operation 和鉴权缺失一次列出；用户补充后，Codex 负责更新外置配置或材料，再重新检查。
+该命令不创建输出目录，也不打印 token 值。它把当前可发现的配置字段、路径、需求材料、OpenAPI、operation 和鉴权缺失一次列出；用户补充后，AI 负责更新外置配置或材料，再重新检查。
 
 ### 3.2 生成上游设计脚手架
 
@@ -115,8 +115,8 @@ $ATM --config "$CFG" scaffold /external/autotestmart/input/requirements/raw/requ
 - raw requirement 会生成 clarification、normalized PRD 和 BDD scaffold。
 - normalized PRD 输入只生成 BDD scaffold。
 - Template provider 只复述输入并生成待填结构，标记 `scaffold: true`、`@template-scaffold` 和 `@unresolved`。
-- 支持 `.md`、`.txt`、`.pdf`、`.docx`、`.png`、`.jpg`、`.jpeg` 需求材料。Codex 读取时先识别原型图和截图，再用文档补全；发现差异时收集完全部差异，一次交给用户澄清，澄清结果才成为事实。
-- PDF、Word、原型图或截图必须形成一份合并后的规范化 Markdown。Codex 将正文整理好后调用 `ai record-requirement /absolute/path/to/content.md`，框架写入原材料目录的 `normalized/YYYYMMDD-NN.md`，同日按 `01`、`02` 自增，读取时使用编号最新的一份。
+- 支持 `.md`、`.txt`、`.pdf`、`.docx`、`.png`、`.jpg`、`.jpeg` 需求材料。AI 读取时先识别原型图和截图，再用文档补全；发现差异时收集完全部差异，一次交给用户澄清，澄清结果才成为事实。
+- PDF、Word、原型图或截图必须形成一份合并后的规范化 Markdown。AI 将正文整理好后调用 `ai record-requirement /absolute/path/to/content.md`，框架写入原材料目录的 `normalized/YYYYMMDD-NN.md`，同日按 `01`、`02` 自增，读取时使用编号最新的一份。
 - 规范化文件记录全部原材料的 SHA-256。新增或修改任何材料后旧版本自动过期，必须按“先图后文”重新整理并生成新编号。
 - scaffold 位于 `<workspace>/generated`，必须经人工评审后复制或发布到 `inputs.bdd_design` 指向的目录，不能直接执行。
 
@@ -219,11 +219,11 @@ $ATM --config "$CFG" clean
 
 只处理 manifest 中登记、位于 `<workspace>/generated`、`<workspace>/runtime` 或 `<workspace>/reports` 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 猜测删除；审计保留期结束后应按项目批准的归档/删除流程处置。
 
-## 4. Codex 正式闭环
+## 4. AI 编排层正式闭环
 
-新项目可以直接对 Codex 说：“使用 `/external/autotestmart/ai-bdd.yaml` 开始这个需求的接口测试。”配置和材料已经齐全时直接进入门禁；未齐全时，Codex 根据 `ai preflight` 一次列出缺失项，用户回复后自动补齐其有权修改的配置内容。
+新项目可以直接对 AI（Codex 或 Claude Code）说：”使用 `/external/autotestmart/ai-bdd.yaml` 开始这个需求的接口测试。”配置和材料已经齐全时直接进入门禁；未齐全时，AI 根据 `ai preflight` 一次列出缺失项，用户回复后自动补齐其有权修改的配置内容。
 
-当前正式支持 Codex 交互。核心协议和执行引擎不依赖 Codex 专用格式，未来可以替换交互 AI；普通 CLI 不会自行完成需求分析、澄清和人工确认，也不会绕开门禁执行另一条 pipeline。
+当前同时支持 Codex 和 Claude Code 交互。核心协议和执行引擎不依赖特定 AI 专用格式；普通 CLI 不会自行完成需求分析、澄清和人工确认，也不会绕开门禁执行另一条 pipeline。
 
 确定性命令顺序为：
 
@@ -231,14 +231,14 @@ $ATM --config "$CFG" clean
 $ATM --config "$CFG" ai preflight --json-output
 $ATM --config "$CFG" ai init --reviewer '<测试人员>'
 $ATM --config "$CFG" ai status --json-output
-# Codex 分析并提问；测试人员明确确认后：
+# AI 分析并提问；测试人员明确确认后：
 $ATM --config "$CFG" ai approve G1 --reviewer '<测试人员>' --note '<需求确认结论>'
-# Codex 按 testcase-bdd-sdd Skill 设计用例；测试人员明确确认后：
+# AI 按 testcase-bdd-sdd Skill 设计用例；测试人员明确确认后：
 $ATM --config "$CFG" ai approve G2 --reviewer '<测试人员>' --note '<设计确认结论>'
 $ATM --config "$CFG" ai prepare
-# 人工填写 candidate Binding；测试人员执行 binding approve，Codex 不能代替确认
+# 人工填写 candidate Binding；测试人员执行 binding approve，AI 不能代替确认
 $ATM --config "$CFG" ai refresh
-# Codex 基于明确证据修正 referenced Case/Dataset；测试人员确认后：
+# AI 基于明确证据修正 referenced Case/Dataset；测试人员确认后：
 $ATM --config "$CFG" ai approve G4 --reviewer '<测试人员>' --note '<数据证据与差异>'
 $ATM --config "$CFG" ai approve-execution --reviewer '<测试人员>' \
   --note '<确认项目、需求、test 环境、场景范围和副作用>'

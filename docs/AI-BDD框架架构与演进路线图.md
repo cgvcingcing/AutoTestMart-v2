@@ -41,7 +41,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 - openapi-core 从外置原始规范做 operation 级请求/响应校验。
 - 每个 operation 生成独立 Execution；报告按完整严格键关联。
 - Allure、Execution、性能记录和质量报告均按 run 外置。
-- 当前正式交互端为 Codex；门禁状态、资产契约、编译、执行和报告不依赖 Codex 私有格式。
+- 当前支持 Codex 与 Claude Code 作为交互端；门禁状态、资产契约、编译、执行和报告不依赖特定 AI 私有格式。
 - `ai pipeline` 是唯一正式执行入口；CLI 不公开普通 `run/pipeline/contract`。
 
 ## 3. 社区框架采用策略

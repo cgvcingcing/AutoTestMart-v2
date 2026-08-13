@@ -1,6 +1,6 @@
 # AutoTestMart-v2
 
-AutoTestMart-v2 是一套由 AI 交互驱动、人工确认关键事实、按 OpenAPI operation 严格追踪的 API BDD 自动化框架。当前正式交互端只支持 Codex；门禁状态、资产契约、编译、执行和报告属于独立核心，不写死 Codex，后续可接入其他交互 AI。
+AutoTestMart-v2 是一套由 AI 交互驱动、人工确认关键事实、按 OpenAPI operation 严格追踪的 API BDD 自动化框架。支持 Codex 与 Claude Code 作为交互 AI；门禁状态、资产契约、编译、执行和报告属于独立核心，不写死具体交互 AI，可按需切换。
 
 ## 架构
 
@@ -36,7 +36,7 @@ scenario_id
 - 仓库只保存框架代码、配置模型与 Schema、通用规则、文档和框架测试。
 - 原始需求、图片、规范化 PRD、设计 Feature、OpenAPI、Binding、Case、Dataset、可执行 Feature、凭据、运行数据、Allure 和质量报告全部外置。
 - 配置只接受一个仓库外 `workspace.root`，框架固定派生 `input/generated/runtime/reports`，不存在第二套目录配置模式。
-- `generated/runtime/reports` 在加载正式配置时自动创建；测试人员只需提供 `input` 中的需求材料和 OpenAPI，Codex 在 G2 人工确认后将设计态 Gherkin 写入 `input/bdd-design`。
+- `generated/runtime/reports` 在加载正式配置时自动创建；测试人员只需提供 `input` 中的需求材料和 OpenAPI，AI 在 G2 人工确认后将设计态 Gherkin 写入 `input/bdd-design`。
 - 项目内不得创建 `venv`/`.venv`；Python 环境也必须外置。
 - `tests/` 是框架回归测试，不包含固定业务 fixture；测试通过 `tmp_path` 动态创建临时外置工作区。
 - 正式 Behave hooks/steps 随 `bdd_framework` wheel 打包，`autotestmart` Click CLI 是唯一正式入口，仓库不保留平行入口。
@@ -52,7 +52,7 @@ scenario_id
 - Click：统一 CLI。
 - SQLAlchemy + PyMySQL：MySQL 连接池、JDBC 实例地址转换和绑定参数 SQL。
 - SQLGlot + Tenacity：跨库表 SQL AST 权限门禁、受控 INSERT/UPDATE/DELETE 和最终一致性轮询。
-- AI 草稿适配接口：保留可替换边界；当前正式闭环由 Codex 负责需求理解、提问、设计建议和失败分析。
+- AI 草稿适配接口：保留可替换边界；正式闭环由交互 AI（Codex 或 Claude Code）负责需求理解、提问、设计建议和失败分析。
 
 Template provider 只生成结构化脚手架，不声称理解需求，也不会绕过人工确认。
 
@@ -66,7 +66,7 @@ Skill 到框架的交接边界为：
 需求证据 → Skill 生成并评审设计态 Gherkin → candidate Binding → 人工确认 Binding → 编译与执行
 ```
 
-根目录 `autotestmart-ai-orchestrator/SKILL.md` 是 Codex 的全链路编排入口。项目 `AGENTS.md` 会在需求澄清、测试用例、接口匹配、自动化执行、失败分析或报告请求中路由到该 Skill；本机还可将两份 Skill 链接到 `~/.codex/skills/` 以供 Codex 自动发现。
+根目录 `autotestmart-ai-orchestrator/SKILL.md` 是全链路编排入口，同时支持 Codex（`agents/openai.yaml`）和 Claude Code（`agents/claude.yaml`）。项目 `AGENTS.md` 面向 Codex 路由；`CLAUDE.md` 面向 Claude Code 路由。本机可将两份 Skill 链接到 `~/.codex/skills/` 以供 Codex 自动发现。
 
 ## 安装
 
@@ -131,9 +131,9 @@ ATM=/absolute/path/to/venvs/autotestmart-v2/bin/autotestmart
 CFG=/absolute/path/to/workspace/ai-bdd.yaml
 ```
 
-正式执行只有 `ai pipeline` 一个入口。`validate`、`generate`、`binding`、`compile`、`report` 和 `clean` 是 Codex 在闭环中调用的确定性工具，不构成另一条普通 pipeline。
+正式执行只有 `ai pipeline` 一个入口。`validate`、`generate`、`binding`、`compile`、`report` 和 `clean` 是 AI 编排层在闭环中调用的确定性工具，不构成另一条普通 pipeline。
 
-在 Codex 中可以直接说：“使用 `/absolute/path/to/workspace/ai-bdd.yaml` 开始这个需求的接口测试。”Codex 先执行只读前置检查，将当前可发现的缺失项一次列完；用户补充后，由 Codex 更新外置配置或材料并重新检查。
+在 AI 编排层（Codex 或 Claude Code）中可以直接说：”使用 `/absolute/path/to/workspace/ai-bdd.yaml` 开始这个需求的接口测试。”AI 先执行只读前置检查，将当前可发现的缺失项一次列完；用户补充后，由 AI 更新外置配置或材料并重新检查。
 
 对应的受门禁命令为：
 
@@ -170,7 +170,7 @@ $ATM --config "$CFG" ai pipeline
 - Case 不嵌入响应 Schema；运行时从外置原始 OpenAPI 读取并由 openapi-core 校验。
 - Spring/Java 兼容默认关闭；启用时只转换运行时副本，nullable 仅接受 `Schema.property` 精确白名单，不按描述文本猜测。
 - 所有持久化执行证据在写入前递归脱敏。
-- 同一 workspace 同一时间只允许一个写入型 Codex 编排任务；过期进程锁会自动恢复。这里限制的是编排任务，不是单次测试中的并发用户数；当前版本不提供并发压测能力。
+- 同一 workspace 同一时间只允许一个写入型 AI 编排任务；过期进程锁会自动恢复。这里限制的是编排任务，不是单次测试中的并发用户数；当前版本不提供并发压测能力。
 - 环境名称、`kind` 或 `base_url` 变化后，G1/G2/G3 保留，G4/G5/G6/G9 和当次执行确认失效；无副作用时 G6 刷新为 `not_applicable`。
 - 每次正式执行生成独立 `run_id`；`latest-execution.yaml` 指向最新 Execution，完整报告生成后 `latest-run.yaml` 才指向对应 run。
 - 正式 run 内复用已校验的 Case/Dataset、静态外部数据、OpenAPI operation index/validator 和 HTTP Session；`sql_query` 数据源仍按 Operation 动态读取，避免缓存陈旧数据库结果。

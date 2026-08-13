@@ -12,7 +12,7 @@ inputs:
     - openapi
   raw_requirements:
     - requirements/raw
-  # Codex 在 G2 人工确认后写入设计态 Gherkin；测试人员无需预先填充。
+  # AI 在 G2 人工确认后写入设计态 Gherkin；测试人员无需预先填充。
   bdd_design:
     - bdd-design
 
