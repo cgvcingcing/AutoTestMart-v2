@@ -50,7 +50,7 @@
         },
         "timeout_seconds": {
           "default": 60,
-          "exclusiveMinimum": 0,
+          "exclusiveMinimum": 0.0,
           "title": "Timeout Seconds",
           "type": "number"
         }
@@ -108,15 +108,15 @@
       "properties": {
         "high": {
           "default": 0.75,
-          "maximum": 1,
-          "minimum": 0,
+          "maximum": 1.0,
+          "minimum": 0.0,
           "title": "High",
           "type": "number"
         },
         "medium": {
           "default": 0.45,
-          "maximum": 1,
-          "minimum": 0,
+          "maximum": 1.0,
+          "minimum": 0.0,
           "title": "Medium",
           "type": "number"
         }
@@ -175,7 +175,6 @@
           "title": "Query Id"
         },
         "parameters": {
-          "additionalProperties": true,
           "title": "Parameters",
           "type": "object"
         },
@@ -395,7 +394,6 @@
           "type": "object"
         },
         "variables": {
-          "additionalProperties": true,
           "title": "Variables",
           "type": "object"
         }
@@ -542,7 +540,7 @@
         },
         "minimum_score": {
           "default": 0.18,
-          "minimum": 0,
+          "minimum": 0.0,
           "title": "Minimum Score",
           "type": "number"
         },
@@ -592,25 +590,25 @@
       "properties": {
         "text": {
           "default": 1.0,
-          "minimum": 0,
+          "minimum": 0.0,
           "title": "Text",
           "type": "number"
         },
         "keyword": {
           "default": 0.15,
-          "minimum": 0,
+          "minimum": 0.0,
           "title": "Keyword",
           "type": "number"
         },
         "tag": {
           "default": 0.1,
-          "minimum": 0,
+          "minimum": 0.0,
           "title": "Tag",
           "type": "number"
         },
         "operation_id": {
           "default": 0.4,
-          "minimum": 0,
+          "minimum": 0.0,
           "title": "Operation Id",
           "type": "number"
         }
@@ -789,7 +787,7 @@
         },
         "backoff_factor": {
           "default": 0.5,
-          "minimum": 0,
+          "minimum": 0.0,
           "title": "Backoff Factor",
           "type": "number"
         },
@@ -874,13 +872,13 @@
       "properties": {
         "connect_timeout_seconds": {
           "default": 5.0,
-          "exclusiveMinimum": 0,
+          "exclusiveMinimum": 0.0,
           "title": "Connect Timeout Seconds",
           "type": "number"
         },
         "read_timeout_seconds": {
           "default": 15.0,
-          "exclusiveMinimum": 0,
+          "exclusiveMinimum": 0.0,
           "title": "Read Timeout Seconds",
           "type": "number"
         },
@@ -1010,7 +1008,6 @@
       "type": "array"
     },
     "dataset_templates": {
-      "additionalProperties": true,
       "title": "Dataset Templates",
       "type": "object"
     },

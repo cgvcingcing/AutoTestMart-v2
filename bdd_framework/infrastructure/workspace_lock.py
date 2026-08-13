@@ -65,7 +65,7 @@ def _acquire(path: Path, operation: str) -> None:
                 f"{key}={owner.get(key)}" for key in ("pid", "operation", "started_at")
                 if owner.get(key) not in (None, "")
             )
-            raise WorkspaceConfigError(f"当前 workspace 已有 Codex 编排任务运行：{detail or path}") from None
+            raise WorkspaceConfigError(f"当前 workspace 已有 AI 编排任务运行：{detail or path}") from None
         else:
             with os.fdopen(descriptor, "w", encoding="utf-8") as file:
                 json.dump(payload, file, ensure_ascii=False)

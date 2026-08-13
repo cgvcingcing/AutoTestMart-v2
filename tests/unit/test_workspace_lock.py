@@ -19,7 +19,7 @@ def test_workspace_lock_rejects_an_active_owner(workspace_factory):
         encoding="utf-8",
     )
 
-    with pytest.raises(WorkspaceConfigError, match="已有 Codex 编排任务运行"):
+    with pytest.raises(WorkspaceConfigError, match="已有 AI 编排任务运行"):
         with workspace_lock(workspace, "current task"):
             pass
 

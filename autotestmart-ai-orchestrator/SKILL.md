@@ -7,7 +7,7 @@ description: 在 AutoTestMart 项目中编排从仓库外需求材料和 OpenAPI
 
 ## 目标与边界
 
-以 Codex 作为当前正式交互 AI，以 `autotestmart` CLI 作为确定性核心。核心状态、资产协议和执行引擎不得依赖 Codex 私有格式，方便未来替换交互 AI。正式材料和产物只允许存在于配置声明的仓库外 workspace。
+以当前交互 AI（Codex 或 Claude Code）作为编排层，以 `autotestmart` CLI 作为确定性核心。核心状态、资产协议和执行引擎不得依赖特定 AI 私有格式，支持在不同交互 AI 之间切换。正式材料和产物只允许存在于配置声明的仓库外 workspace。
 
 不得替代人工确认业务规则、设计态用例、Binding、测试数据证据或副作用授权。不得编造测试数据，不得为了通过而静默修改预期结果。
 

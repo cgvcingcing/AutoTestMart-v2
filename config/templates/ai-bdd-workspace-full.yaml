@@ -124,9 +124,13 @@ ai:
   timeout_seconds: 60
   # 使用 LiteLLM 时安装 .[ai]，并按 provider 要求配置：
   # provider: litellm
+  # --- OpenAI ---
   # model: openai/gpt-4.1-mini
   # api_key_env: OPENAI_API_KEY
   # api_base: https://api.example.com/v1
+  # --- Anthropic Claude ---
+  # model: anthropic/claude-sonnet-5
+  # api_key_env: ANTHROPIC_API_KEY
 
 orchestration:
   max_failure_iterations: 2
