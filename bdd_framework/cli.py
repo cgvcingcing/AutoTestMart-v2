@@ -100,7 +100,7 @@ def prepare_command(workspace: WorkspaceConfig) -> None:
 
 @main.group("ai")
 def ai_group() -> None:
-    """Coordinate the Codex-led, human-gated AI automation workflow."""
+    """Coordinate the AI-led, human-gated automation workflow."""
 
 
 @ai_group.command("preflight")

@@ -62,7 +62,7 @@ class WorkspaceConfig:
         return self.input_paths("normalized_prd")
 
     def requirement_inputs(self) -> list[Path]:
-        return [*self.raw_requirement_inputs(), *self.normalized_prd_inputs()]
+        return self.raw_requirement_inputs() + self.normalized_prd_inputs()
 
     def requirement_scan_paths(self) -> list[Path]:
         """Include generated normalization records beside direct-file raw inputs."""
@@ -107,72 +107,62 @@ class WorkspaceConfig:
         return self.generated_root / "generation-manifest.yaml"
 
     def quality_report_dir(self) -> Path:
+        value = getattr(self.model.outputs, "quality_reports", "quality-coverage")
+        return ensure_within(self._resolve(value, self.report_root), (self.report_root,))
+
+    def allure_results_dir(self) -> Path:
+        value = getattr(self.model.outputs, "allure_results", "allure-results")
         return ensure_within(
-            self._resolve(self.model.outputs.quality_reports, self.report_root),
-            (self.report_root,),
+            self._resolve(value, self.runtime_root), (self.runtime_root,)
         )
 
-    def allure_results_dir(self, run_id: str | None = None) -> Path:
-        base = ensure_within(
-            self._resolve(self.model.outputs.allure_results, self.runtime_root),
-            (self.runtime_root,),
+    def allure_report_dir(self) -> Path:
+        value = getattr(self.model.outputs, "allure_report", "allure-report")
+        return ensure_within(
+            self._resolve(value, self.report_root), (self.report_root,)
         )
-        return ensure_within(base / validate_run_id(run_id), (base,)) if run_id else base
-
-    def allure_report_dir(self, run_id: str | None = None) -> Path:
-        base = ensure_within(
-            self._resolve(self.model.outputs.allure_report, self.report_root),
-            (self.report_root,),
-        )
-        return ensure_within(base / validate_run_id(run_id), (base,)) if run_id else base
 
     def run_evidence_dir(self, run_id: str) -> Path:
+        run_id = validate_run_id(run_id)
         return ensure_within(
-            self.runtime_root / "runs" / validate_run_id(run_id),
-            (self.runtime_root,),
+            self.runtime_root / "runs" / run_id, (self.runtime_root,)
         )
 
     def run_quality_report_dir(self, run_id: str) -> Path:
-        base = self.quality_report_dir()
-        return ensure_within(base / "runs" / validate_run_id(run_id), (base,))
+        run_id = validate_run_id(run_id)
+        return self.quality_report_dir() / run_id
 
     def latest_run_manifest_path(self) -> Path:
-        return self.quality_report_dir() / "latest-run.yaml"
+        return self.report_root / "latest-run.yaml"
 
     def latest_execution_manifest_path(self) -> Path:
         return self.runtime_root / "latest-execution.yaml"
 
     def orchestration_dir(self) -> Path:
-        return self.generated_path("orchestration", "orchestration")
+        value = getattr(self.model.outputs, "orchestration", "orchestration")
+        return ensure_within(self._resolve(value, self.generated_root), (self.generated_root,))
 
     def orchestration(self) -> dict[str, Any]:
         return self.model.orchestration.model_dump(mode="python")
 
     def ensure_managed_roots(self) -> None:
-        """Create framework-managed roots without creating or populating business inputs."""
-        for root in (self.generated_root, self.runtime_root, self.report_root):
-            root.mkdir(parents=True, exist_ok=True)
+        for path in (self.input_root, self.generated_root, self.runtime_root, self.report_root):
+            path.mkdir(parents=True, exist_ok=True)
 
     def behavior(self, key: str, default: Any = None) -> Any:
         return getattr(self.model.behavior, key, default)
 
     def environment(self) -> dict[str, Any]:
-        env = dict(self.model.environment.variables)
-        env["name"] = self.model.environment.name
-        env["kind"] = self.model.environment.kind
-        env["base_url"] = self.model.environment.base_url
-        env["headers"] = dict(self.model.environment.headers)
-        env["data_sources"] = self._resolved_data_sources()
-        env["dataset_templates"] = self.model.dataset_templates
-        return env
+        result = self.model.environment.model_dump(mode="python")
+        result["data_sources"] = self._resolved_data_sources()
+        return result
 
     def transport(self) -> dict[str, Any]:
-        value = self.model.transport.model_dump(mode="python", exclude_none=True)
-        tls = value.get("tls", {})
-        for key in ("ca_bundle", "client_cert", "client_key"):
-            if tls.get(key):
-                tls[key] = str(ensure_within(self._resolve(tls[key], self.input_root), (self.input_root,)))
-        return value
+        result = self.model.transport.model_dump(mode="python", exclude_none=True)
+        proxy = self.model.transport.proxy
+        if proxy:
+            result["proxy"] = proxy
+        return result
 
     def redaction(self) -> dict[str, Any]:
         return self.model.security.redaction.model_dump(mode="python")
@@ -190,7 +180,7 @@ class WorkspaceConfig:
         return self.model.ai.model_dump(mode="python", exclude_none=True)
 
     def generation(self) -> dict[str, Any]:
-        return self.model.generation.model_dump(mode="python")
+        return self.model.generation.model_dump(mode="python", exclude_none=True)
 
     def databases(self) -> dict[str, dict[str, Any]]:
         """Return safe database settings without resolving credential URLs."""
@@ -300,54 +290,14 @@ def validate_workspace_inputs(config: WorkspaceConfig) -> list[str]:
 
 
 def preflight_workspace_config(config_path: str | Path) -> dict[str, Any]:
-    """Inspect one external config without creating workspace directories or exposing secrets."""
-    path = Path(config_path).expanduser().resolve()
-    errors: list[str] = []
-    try:
-        raw = load_yaml(path)
-    except Exception:
-        raw = None
-    missing_environment = _missing_environment_names(raw)
-    if missing_environment:
-        errors.append(
-            "配置引用了未设置的环境变量：" + ", ".join(missing_environment)
-        )
-    try:
-        config = load_workspace_config(path, read_only=True)
-    except WorkspaceConfigError as exc:
-        message = str(exc)
-        lines = [line.removeprefix("- ").strip() for line in message.splitlines()[1:] if line.strip()]
-        errors.extend(lines or [message])
-        return {"valid": False, "config": str(path), "errors": errors}
-    except Exception as exc:
-        errors.append(f"外置配置无法读取：{path}；{exc}")
-        return {"valid": False, "config": str(path), "errors": errors}
-    errors.extend(validate_workspace_inputs(config))
-    if not any("OpenAPI" in error for error in errors):
-        try:
-            from bdd_framework.openapi.index import build_operation_index, operations_require_authentication
+    """Inspect one external config without creating workspace directories or exposing secrets.
 
-            operations = build_operation_index(workspace=config)
-            if not operations:
-                errors.append("OpenAPI 文档没有可执行 operation")
-            if operations_require_authentication(operations) and not config.model.environment.headers:
-                errors.append("OpenAPI 声明了鉴权，但 environment.headers 未配置鉴权信息")
-        except Exception as exc:
-            errors.append(f"OpenAPI 校验失败：{exc}")
-    return {
-        "valid": not errors,
-        "config": str(path),
-        "workspace": str(config.workspace_root),
-        "project_name": config.model.workspace.project_name,
-        "requirement_name": config.model.workspace.requirement_name,
-        "environment": {
-            "name": config.model.environment.name,
-            "kind": config.model.environment.kind,
-            "base_url": config.model.environment.base_url,
-            "authentication": "configured" if config.model.environment.headers else "not_configured",
-        },
-        "errors": errors,
-    }
+    .. deprecated::
+        Import from ``bdd_framework.application.preflight`` instead.
+        This re-export is kept for backwards compatibility.
+    """
+    from bdd_framework.application.preflight import preflight_workspace_config as _impl
+    return _impl(config_path)
 
 
 def ensure_within(path: Path, roots: tuple[Path, ...] | list[Path]) -> Path:
@@ -394,7 +344,7 @@ def _validate_root_isolation(config: WorkspaceConfig) -> None:
     items = list(roots.items())
     conflicts: list[str] = []
     for index, (left_name, left) in enumerate(items):
-        for right_name, right in items[index + 1 :]:
+        for right_name, right in items[index + 1:]:
             if left == right or left in right.parents or right in left.parents:
                 conflicts.append(f"{left_name}={left} 与 {right_name}={right} 不得相同或互相嵌套")
     if conflicts:
@@ -518,13 +468,11 @@ def _validate_normalized_requirement(path: Path, originals: list[Path]) -> list[
 
 def load_yaml_text(value: str) -> Any:
     import yaml
-
     return yaml.safe_load(value)
 
 
 def sha256_file(path: Path) -> str:
     from hashlib import sha256
-
     digest = sha256()
     with path.open("rb") as file:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):

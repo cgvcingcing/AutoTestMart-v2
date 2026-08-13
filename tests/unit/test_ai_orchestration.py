@@ -112,14 +112,15 @@ def test_orchestration_requires_human_approvals_and_locks_expectations(workspace
 def test_refresh_loads_binding_documents_once(workspace_factory, monkeypatch):
     _, workspace = _reviewable_workspace(workspace_factory)
     _approve_through_data(workspace)
-    original = orchestration_service.load_binding_documents
+    import bdd_framework.orchestration.refresh as orchestration_refresh
+    original = orchestration_refresh.load_binding_documents
     calls = []
 
     def tracked_load(binding_dir):
         calls.append(binding_dir)
         return original(binding_dir)
 
-    monkeypatch.setattr(orchestration_service, "load_binding_documents", tracked_load)
+    monkeypatch.setattr(orchestration_refresh, "load_binding_documents", tracked_load)
 
     refresh_orchestration_state(workspace)
 

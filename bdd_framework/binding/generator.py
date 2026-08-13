@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from dataclasses import dataclass
 from typing import Any, Iterable
 
 from bdd_framework import __version__
@@ -16,9 +17,6 @@ from bdd_framework.bdd.classifier import (
     UNRESOLVED_SCOPE,
     classify_scenario,
 )
-from bdd_framework.binding.models import BINDING_VERSION, BindingGenerationResult
-from bdd_framework.binding.repository import load_existing_bindings
-from bdd_framework.binding.validation import validate_binding_document
 from bdd_framework.domain import ASSET_SCHEMA_VERSION, ScenarioBinding
 from bdd_framework.infrastructure.manifest import record_generated
 from bdd_framework.openapi.index import OpenApiOperation, build_operation_index
@@ -27,6 +25,21 @@ from bdd_framework.bdd.parser import ScenarioSummary, parse_feature_file
 from bdd_framework.bdd.matcher import match_scenario_to_operations
 from bdd_framework.infrastructure.yaml import dump_yaml
 from bdd_framework.config.workspace import WorkspaceConfig, ensure_within, load_workspace_config
+from bdd_framework.binding.repository import (
+    BINDING_VERSION,
+    load_existing_bindings,
+    validate_binding_document,
+)
+
+REVIEW_STATUSES = {"candidate", "confirmed", "blocked", "not_applicable"}
+
+
+@dataclass(frozen=True)
+class BindingGenerationResult:
+    path: Path
+    binding_count: int
+    confirmed_count: int
+    blocked_count: int
 
 
 def generate_bindings(

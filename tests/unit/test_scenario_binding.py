@@ -8,7 +8,7 @@ import pytest
 
 from bdd_framework.bdd.classifier import API_SCOPE, E2E_PENDING_SCOPE, UNRESOLVED_SCOPE, classify_scenario
 from bdd_framework.behave_support import install_behave_support
-from bdd_framework.binding.quality import _candidate_for_operation, build_binding_trace_rows
+from bdd_framework.binding.trace import _candidate_for_operation, build_binding_trace_rows
 from bdd_framework.bdd.compiler import BindingCompilationError, compile_bindings
 from bdd_framework.openapi.index import build_operation_index
 from bdd_framework.openapi.generator import generate_from_openapi

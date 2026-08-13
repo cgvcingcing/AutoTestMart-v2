@@ -6,7 +6,7 @@ import pytest
 from click.testing import CliRunner
 from openapi_spec_validator.validation.exceptions import DuplicateOperationIDError
 
-from bdd_framework.binding.quality import build_binding_trace_rows
+from bdd_framework.binding.trace import build_binding_trace_rows
 from bdd_framework.application.report_service import generate_quality_reports
 from bdd_framework.config.workspace import load_workspace_config
 from bdd_framework.domain import ExecutionRecord, seal_binding_payload

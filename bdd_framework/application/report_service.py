@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from bdd_framework.binding.quality import build_binding_trace_rows, build_candidate_debug_rows
+from bdd_framework.binding.trace import build_binding_trace_rows, build_candidate_debug_rows
 from bdd_framework.domain import ArtifactNames, ExecutionSummary, LatestExecutionPointer, LatestRunManifest
 from bdd_framework.infrastructure.manifest import record_generated
 from bdd_framework.openapi.index import build_operation_index
