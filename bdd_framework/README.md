@@ -26,7 +26,7 @@
 - 物理资产层：外置 OpenAPI、Binding、Case、Dataset、可执行 Feature。
 - 执行层：请求、OpenAPI 校验、Execution、Allure 和质量报告。
 
-`domain/` 中的 v2 模型是跨层契约事实源。执行和报告使用完整 operation identity：`source_id + operation_id + method + path`。
+`domain/` 中的 v2 模型是各层共同遵守的契约定义。执行和报告使用完整 operation identity：`source_id + operation_id + method + path`。
 
 - Workspace 和 Binding 均只接受 2.0，不提供旧版本迁移或隐式推断。
 - OpenAPI 生成器只生成 Case/Dataset；可执行 Feature 只能由人工确认的 Binding 编译生成。

@@ -57,15 +57,15 @@ AI 读取 Skill
 autotestmart --config "$CFG" ai prepare
 ```
 
-该命令生成 Case/Dataset 和 candidate Binding。AI 应逐场景比对需求、Gherkin、完整 OpenAPI operation identity 和 operation effect，提出推荐但不得自行 confirmed。测试人员填写 operations 后执行 `binding approve <SCENARIO_ID> --reviewer ... --note ...` 原子生成 reviewed_fingerprint；随后执行 `ai refresh`，再用只读 `ai status` 核对 G3。
+该命令生成 Case/Dataset 和 candidate Binding。AI 应逐场景比对需求、Gherkin、完整 OpenAPI operation identity 和 operation effect，给出推荐，但不得自行 confirmed。测试人员填写 operations 后执行 `binding approve <SCENARIO_ID> --reviewer ... --note ...` 原子生成 reviewed_fingerprint；随后执行 `ai refresh`，再用只读 `ai status` 核对 G3。
 
 OpenAPI 或设计输入发生变化后，旧的 prepared 资产版本会自动失效；必须重新执行 `ai prepare`，再重新评审 Binding 和受影响的 Case/Dataset。
 
 ## 5. 测试数据证据
 
 - 只修复 referenced Case/Dataset 中的 `unresolved_fields`，并为对应 `evidence_required_fields` 写入结构化 evidence。
-- 允许的证据：需求原文、用户澄清、OpenAPI 显式 example/default/const/enum、受控外部数据源（含受控造数的配方与锚定数据，即 `generated_data` 证据）或命名查询。
-- 禁止把未声明的猜测值伪装成可执行数据；受控造数产物必须携带 `generated_data` 证据（指向受控造数目录内真实存在的配方或锚定文件）并经 G4 人工确认。禁止通过修改 expected status/assertion 迎合实际响应。
+- 允许的证据：需求原文、用户澄清、OpenAPI 显式 example/default/const/enum、受控外部数据源（含受控造数的 spec 与锚定数据，即 `generated_data` 证据）或命名查询。
+- 禁止把未声明的猜测值伪装成可执行数据；受控造数产物必须携带 `generated_data` 证据（指向受控造数目录内真实存在的 spec 或锚定文件）并经 G4 人工确认。禁止通过修改 expected status/assertion 迎合实际响应。
 - 展示修改差异和证据，用户确认后执行：
 
   ```bash
@@ -94,7 +94,7 @@ autotestmart --config "$CFG" ai approve-execution \
 autotestmart --config "$CFG" ai pipeline
 ```
 
-该入口复用已评审 Case/Dataset，不重新生成覆盖人工修正；并强制检查 G0-G8、编译和 dry-run。
+该入口复用已评审 Case/Dataset，不会重新生成并覆盖人工修正的数据；并强制检查 G0-G8、编译和 dry-run。
 
 同一 workspace 同时只允许一个写入型 AI 编排任务。锁限制编排，不代表支持模拟并发用户；当前不增加并发压测和多 workspace 调度。
 

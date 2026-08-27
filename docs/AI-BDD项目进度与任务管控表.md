@@ -38,7 +38,7 @@
 | 密钥系统集成 | P1 | 环境不再允许普通环境变量 | provider/adapter 不把密钥写入配置或日志 |
 | 独立 E2E 层 | P1 | 需要消费 e2e_pending | API 与 E2E 独立 Binding、执行和结果口径 |
 | Binding Schema 发布 | P2 | 外部编辑器需要提示 | 从 Pydantic 模型导出并纳入兼容策略 |
-| OpenAPI 3.1 深度能力 | P2 | 真实规范使用 3.1 特性 | validator/runtime/generator 兼容性测试通过 |
+| OpenAPI 3.1 特性支持 | P2 | 真实规范使用 3.1 特性 | validator/runtime/generator 兼容性测试通过 |
 
 ## 变更控制
 

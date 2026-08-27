@@ -85,7 +85,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[test,database,test-database]'
 ```
 
-生产安装可从构建出的 wheel 安装。依赖事实源是 `pyproject.toml`；`requirements.lock` 由 pip-tools 针对 `dev` extra 生成，不包含单独按需安装的 `ai` extra。
+生产安装可从构建出的 wheel 安装。依赖以 `pyproject.toml` 为准；`requirements.lock` 由 pip-tools 针对 `dev` extra 生成，不包含单独按需安装的 `ai` extra。
 当前 GitLab CI workflow 已整体停用；合并或推送不会创建 Pipeline。恢复自动校验前必须先经过项目授权，并保持 `requirements.lock` 与 `pyproject.toml` 一致。
 
 ## 配置
@@ -96,7 +96,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 cp config/templates/ai-bdd-workspace.yaml /absolute/path/to/workspace/ai-bdd.yaml
 ```
 
-最小模板只要求 workspace、输入和真实 `environment.base_url`。统一鉴权 token 可以直接写入仓库外正式配置的 `environment.headers.Authorization`；框架没有内置 `tenant_id`。数据库、外部数据源、代理、自签名 CA、客户端证书或 AI provider 等按需能力见 `config/templates/ai-bdd-workspace-full.yaml`。
+最小模板只要求 workspace、输入和真实 `environment.base_url`。统一鉴权 token 可以直接写入仓库外正式配置的 `environment.headers.Authorization`；框架没有内置 `tenant_id`。数据库、外部数据源、代理、自签名 CA、客户端证书或 AI provider 等可选配置见 `config/templates/ai-bdd-workspace-full.yaml`。
 
 当前框架仅面向测试环境，HTTPS 证书校验默认关闭，普通测试人员无需配置 TLS；如需恢复严格证书校验，必须在高级配置中显式设置 `transport.tls.verify: true`，或提供受信任 CA。
 
@@ -133,7 +133,7 @@ CFG=/absolute/path/to/workspace/ai-bdd.yaml
 
 正式执行只有 `ai pipeline` 一个入口。`validate`、`generate`、`data`、`binding`、`compile`、`report` 和 `clean` 是 AI 编排层在闭环中调用的确定性工具，不构成另一条普通 pipeline。
 
-在 AI 编排层（Codex 或 Claude Code）中可以直接说：”使用 `/absolute/path/to/workspace/ai-bdd.yaml` 开始这个需求的接口测试。”AI 先执行只读前置检查，将当前可发现的缺失项一次列完；用户补充后，由 AI 更新外置配置或材料并重新检查。
+在 AI 编排层（Codex 或 Claude Code）中可以直接说：“使用 `/absolute/path/to/workspace/ai-bdd.yaml` 开始这个需求的接口测试。”AI 先执行只读前置检查，将当前可发现的缺失项一次列完；用户补充后，由 AI 更新外置配置或材料并重新检查。
 
 对应的受门禁命令为：
 
@@ -154,7 +154,7 @@ $ATM --config "$CFG" ai pipeline
 ```
 
 `ai status` 是严格只读命令：不刷新门禁、不更新 `updated_at`、不创建目录，也不要求展开与状态读取无关的 secret 环境变量。外置输入、Binding 或数据被人工修改后使用 `ai refresh` 显式刷新；其他变更命令也会在自己的事务内刷新并原子持久化。
-状态中的 `last_refresh_duration_ms` 记录最近一次门禁派生计算耗时，可与 run 级 `performance_summary.yaml` 一起定位慢阶段。
+状态中的 `last_refresh_duration_ms` 记录最近一次重新计算门禁所花的时间，可与 run 级 `performance_summary.yaml` 一起定位慢阶段。
 已通过 G9 的会话在 `ai refresh` 时还会重新校验当前 `last_run_id` 的 Execution summary、`latest-run` 和六类报告及其内容指纹；证据缺失或被修改会使 G9 转为 blocked。`ai pipeline` 只有在 Behave 与 G9 均成功时才返回零退出码。
 
 每次正式执行都需要新的 `ai approve-execution`，失败后的重跑也不复用旧确认。确认与当前需求、OpenAPI、设计、Binding、数据、环境、副作用、`--tags` 和 `--allure` 绑定，使用一次即失效。失败重试前还必须用 `ai failure-note` 记录根因、受控修改和证据。`ai pipeline` 不会重新生成并覆盖已经人工评审的数据。
@@ -175,7 +175,7 @@ $ATM --config "$CFG" ai pipeline
 - 同一 workspace 同一时间只允许一个写入型 AI 编排任务；过期进程锁会自动恢复。这里限制的是编排任务，不是单次测试中的并发用户数；当前版本不提供并发压测能力。
 - 环境名称、`kind` 或 `base_url` 变化后，G1/G2/G3 保留，G4/G5/G6/G9 和当次执行确认失效；无副作用时 G6 刷新为 `not_applicable`。
 - 每次正式执行生成独立 `run_id`；`latest-execution.yaml` 指向最新 Execution，完整报告生成后 `latest-run.yaml` 才指向对应 run。
-- 正式 run 内复用已校验的 Case/Dataset、静态外部数据、OpenAPI operation index/validator 和 HTTP Session；`sql_query` 数据源仍按 Operation 动态读取，避免缓存陈旧数据库结果。
+- 正式 run 内复用已校验的 Case/Dataset、静态外部数据、OpenAPI operation index/validator 和 HTTP Session；`sql_query` 数据源仍按 Operation 动态读取，以免缓存到过期的数据库查询结果。
 - `runtime/runs/<run_id>/performance_summary.yaml` 记录预检、资产生成、编译、dry-run、执行和报告阶段耗时；每条 Execution 记录 Case/Dataset 加载、请求构造、HTTP、响应解析和 OpenAPI 校验耗时，不保存业务值。
 - G6 同时覆盖非只读 HTTP operation 与数据库 mutation；G9 要求全部 confirmed API Scenario Instance 具备互斥 passed 终态和完整 run 隔离报告。
 - `security.redaction.include_response_body` 控制是否持久化响应体；脱敏后超出 `max_response_body_bytes` 时只保留大小和 SHA-256，二进制响应只保留元数据。

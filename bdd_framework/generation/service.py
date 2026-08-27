@@ -1,7 +1,8 @@
 """Controlled synthetic data generation orchestration.
 
-生成能力全部委托 Misata：配方即 Misata 原生 ``misata.yaml``（或带 ``mimic``
-块、锚定真实数据的配方），本模块只负责把产物写进约定目录、汇总映射模板和记录运行历史。
+生成逻辑全部由 Misata 引擎实现：spec 就是 Misata 原生 ``misata.yaml``（或带
+``mimic`` 块、锚定真实数据的 spec），本模块只负责把产物写进约定目录、汇总
+映射模板和记录运行历史。
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from bdd_framework.generation.mapping import build_templates_document, load_mapp
 from bdd_framework.infrastructure.files import atomic_write_text
 from bdd_framework.infrastructure.yaml import dump_yaml, load_yaml
 
-RECIPES_DIR = "recipes"
+SPECS_DIR = "specs"
 TABLES_DIR = "tables"
 ORACLE_DIR = "oracle"
 ANCHORS_DIR = "anchors"
@@ -32,7 +33,7 @@ ENGINE_IMPORT_ERROR = "受控造数引擎需要安装 autotestmart[generator]（
 
 @dataclass
 class GenerationResult:
-    recipe: str
+    name: str
     spec_path: Path
     mode: str
     seed: int | None
@@ -42,13 +43,13 @@ class GenerationResult:
 def generate_controlled_data(
     workspace: WorkspaceConfig,
     *,
-    recipe: str | None = None,
+    spec: str | None = None,
     seed: int | None = None,
 ) -> list[GenerationResult]:
-    """按配方生成受控测试数据并写入 inputs.generated_data 目录。
+    """按 spec 生成受控测试数据并写入 inputs.generated_data 目录。
 
-    不带 ``recipe`` 时是完整重建：先清空 tables/ 与 oracle/ 的旧产物，再生成全部配方。
-    带 ``recipe`` 时只重生成该配方；如目标表文件归属其他配方则拒绝覆盖。
+    不带 ``spec`` 时是完整重建：先清空 tables/ 与 oracle/ 的旧产物，再生成全部 spec。
+    带 ``spec`` 时只重新生成该 spec；如目标表文件归属其他 spec 则拒绝覆盖。
     """
     roots = workspace.generated_data_inputs()
     if not roots:
@@ -56,26 +57,26 @@ def generate_controlled_data(
     if len(roots) > 1:
         raise WorkspaceConfigError("inputs.generated_data 只允许配置一个受控造数目录")
     root = roots[0]
-    recipes_dir = root / RECIPES_DIR
-    specs = sorted(recipes_dir.glob(f"*{SPEC_SUFFIX}")) if recipes_dir.is_dir() else []
-    if not specs:
-        raise WorkspaceConfigError(f"受控造数目录缺少配方：{recipes_dir}/*{SPEC_SUFFIX}")
-    selected = specs
-    if recipe:
-        selected = [path for path in specs if path.name[: -len(SPEC_SUFFIX)] == recipe]
+    specs_dir = root / SPECS_DIR
+    spec_paths = sorted(specs_dir.glob(f"*{SPEC_SUFFIX}")) if specs_dir.is_dir() else []
+    if not spec_paths:
+        raise WorkspaceConfigError(f"受控造数目录缺少 spec：{specs_dir}/*{SPEC_SUFFIX}")
+    selected = spec_paths
+    if spec:
+        selected = [path for path in spec_paths if path.name[: -len(SPEC_SUFFIX)] == spec]
         if not selected:
-            raise WorkspaceConfigError(f"未找到造数配方：{recipes_dir / f'{recipe}{SPEC_SUFFIX}'}")
+            raise WorkspaceConfigError(f"未找到造数 spec：{specs_dir / f'{spec}{SPEC_SUFFIX}'}")
 
     plans = [
-        (path.name[: -len(SPEC_SUFFIX)], path, _load_recipe_raw(path))
+        (path.name[: -len(SPEC_SUFFIX)], path, _load_spec_raw(path))
         for path in selected
     ]
     _reject_table_collisions(plans)
-    if recipe:
+    if spec:
         planned_now: set[str] = set()
         for _, spec_path, raw in plans:
             planned_now.update(_planned_stems(spec_path, raw))
-        _reject_foreign_tables(root, recipe, planned_now)
+        _reject_foreign_tables(root, spec, planned_now)
     else:
         _wipe_derived_outputs(root)
 
@@ -89,7 +90,7 @@ def generate_controlled_data(
     results: list[GenerationResult] = []
     records: list[dict[str, Any]] = []
     for name, spec_path, raw in plans:
-        result, record = _generate_recipe(misata, root, spec_path, name, raw=raw, seed=seed)
+        result, record = _generate_spec(misata, root, spec_path, name, raw=raw, seed=seed)
         record["engine_version"] = engine_version
         results.append(result)
         records.append(record)
@@ -99,21 +100,21 @@ def generate_controlled_data(
     return results
 
 
-def _load_recipe_raw(spec_path: Path) -> dict[str, Any]:
+def _load_spec_raw(spec_path: Path) -> dict[str, Any]:
     raw = load_yaml(spec_path)
     if not isinstance(raw, dict):
-        raise WorkspaceConfigError(f"造数配方必须是对象：{spec_path}")
+        raise WorkspaceConfigError(f"造数 spec 必须是对象：{spec_path}")
     return raw
 
 
 def _planned_stems(spec_path: Path, raw: dict[str, Any]) -> set[str]:
-    """Compute the table file stems a recipe will write, without running the engine."""
+    """Compute the table file stems a spec will write, without running the engine."""
     mimic_block = raw.get("mimic")
     if isinstance(mimic_block, dict):
         anchor_ref = str(mimic_block.get("anchor", "")).strip()
         if anchor_ref:
             return {Path(anchor_ref).stem}
-        raise WorkspaceConfigError(f"mimic 配方缺少 anchor：{spec_path}")
+        raise WorkspaceConfigError(f"mimic spec 缺少 anchor：{spec_path}")
     return {str(table) for table in (raw.get("tables") or {})}
 
 
@@ -124,27 +125,27 @@ def _reject_table_collisions(plans: list[tuple[str, Path, dict[str, Any]]]) -> N
             previous = owner.get(stem)
             if previous is not None and previous != name:
                 raise WorkspaceConfigError(
-                    f"造数配方表名冲突：{stem} 同时由 {previous} 与 {name} 生成；"
-                    "请调整配方内表名或锚定文件名后重试"
+                    f"造数 spec 表名冲突：{stem} 同时由 {previous} 与 {name} 生成；"
+                    "请调整 spec 内表名或锚定文件名后重试"
                 )
             owner[stem] = name
 
 
-def _reject_foreign_tables(root: Path, recipe: str, planned: set[str]) -> None:
+def _reject_foreign_tables(root: Path, spec: str, planned: set[str]) -> None:
     owners = _table_owners(root)
     tables_dir = root / TABLES_DIR
     for stem in sorted(planned):
         if not (tables_dir / f"{stem}.csv").exists():
             continue
         owner = owners.get(f"{TABLES_DIR}/{stem}.csv")
-        if owner is not None and owner != recipe:
+        if owner is not None and owner != spec:
             raise WorkspaceConfigError(
-                f"表 {stem} 当前归属配方 {owner}；如需调整表归属，请执行完整重建（不带 --recipe）"
+                f"表 {stem} 当前由 spec {owner} 生成；要调整表归属，请执行完整重建（不带 --spec）"
             )
 
 
 def _table_owners(root: Path) -> dict[str, str]:
-    """Map each table file to the recipe that most recently wrote it."""
+    """Map each table file to the spec that most recently wrote it."""
     runs_path = root / RUNS_FILE
     if not runs_path.exists():
         return {}
@@ -155,7 +156,7 @@ def _table_owners(root: Path) -> dict[str, str]:
         if not isinstance(run, dict):
             continue
         for table in run.get("tables", []) or []:
-            owners.setdefault(str(table), str(run.get("recipe", "")))
+            owners.setdefault(str(table), str(run.get("name", "")))
     return owners
 
 
@@ -170,7 +171,7 @@ def _wipe_derived_outputs(root: Path) -> None:
             stale.unlink()
 
 
-def _generate_recipe(
+def _generate_spec(
     engine: Any,
     root: Path,
     spec_path: Path,
@@ -204,9 +205,9 @@ def _generate_recipe(
         frame.to_csv(target, index=False)
         written.append(str(target.relative_to(root)))
     return (
-        GenerationResult(recipe=name, spec_path=spec_path, mode=mode, seed=effective_seed, tables=written),
+        GenerationResult(name=name, spec_path=spec_path, mode=mode, seed=effective_seed, tables=written),
         {
-            "recipe": name,
+            "name": name,
             "spec": str(spec_path.relative_to(root)),
             "mode": mode,
             "seed": effective_seed,
@@ -219,7 +220,7 @@ def _generate_recipe(
 def _resolve_anchor(root: Path, spec_path: Path, block: dict[str, Any]) -> Path:
     anchor_ref = str(block.get("anchor", "")).strip()
     if not anchor_ref:
-        raise WorkspaceConfigError(f"mimic 配方缺少 anchor：{spec_path}")
+        raise WorkspaceConfigError(f"mimic spec 缺少 anchor：{spec_path}")
     anchor = ensure_within(root / anchor_ref, (root,))
     if not anchor.is_file():
         raise WorkspaceConfigError(f"mimic 锚定文件不存在：{anchor}")
@@ -229,7 +230,7 @@ def _resolve_anchor(root: Path, spec_path: Path, block: dict[str, Any]) -> Path:
 def _mimic_rows(spec_path: Path, block: dict[str, Any]) -> int:
     rows = block.get("rows")
     if not isinstance(rows, int) or isinstance(rows, bool) or rows < 1:
-        raise WorkspaceConfigError(f"mimic 配方 rows 必须是正整数：{spec_path}")
+        raise WorkspaceConfigError(f"mimic spec 的 rows 必须是正整数：{spec_path}")
     return rows
 
 
@@ -248,9 +249,9 @@ def _write_oracle_report(engine: Any, root: Path, name: str, tables: Any, schema
 
 
 def _write_templates_document(root: Path) -> None:
-    recipes_dir = root / RECIPES_DIR
+    specs_dir = root / SPECS_DIR
     sideloads: dict[str, dict[str, Any]] = {}
-    for mapping_path in sorted(recipes_dir.glob(f"*{MAPPING_SUFFIX}")):
+    for mapping_path in sorted(specs_dir.glob(f"*{MAPPING_SUFFIX}")):
         sideload_name = mapping_path.name[: -len(MAPPING_SUFFIX)]
         sideloads[sideload_name] = load_mapping_sidecar(mapping_path)
     dump_yaml(root / TEMPLATES_FILE, build_templates_document(sideloads))

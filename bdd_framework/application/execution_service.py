@@ -60,7 +60,7 @@ def run_behave(
             __import__("allure_behave.formatter")
         except ImportError as exc:
             raise RuntimeError(
-                "Allure 报告能力未安装；请安装 autotestmart[reporting] 或使用 --no-allure"
+                "Allure 报告组件未安装；请安装 autotestmart[reporting] 或使用 --no-allure"
             ) from exc
         allure_results = config.allure_results_dir(run_id)
         allure_results.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,7 @@
 
 ## 1. 当前结论
 
-AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一的单一架构。本文件记录现行设计和后续演进边界，不保留已淘汰实现的迁移叙事。
+AutoTestMart-v2 只保留一套架构：可安装、资产外置、契约严格、CLI 统一。本文件记录现行设计和后续演进边界，不再记录已淘汰实现的迁移说明。
 
 当前主链路：
 
@@ -37,7 +37,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 ### 2.3 执行层
 
 - Behave 消费编译 Feature 和包内通用步骤。
-- requests.Session 提供成熟 HTTP transport 能力。
+- HTTP 传输直接复用成熟的 requests.Session。
 - openapi-core 从外置原始规范做 operation 级请求/响应校验。
 - 每个 operation 生成独立 Execution；报告按完整严格键关联。
 - Allure、Execution、性能记录和质量报告均按 run 外置。
@@ -66,7 +66,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 - 不把 Template provider 的脚手架宣称为 AI 理解结果。
 - 不自动把 candidate 升级为 confirmed。
 - 不把 UI 结果转换成 API 成功。
-- 不把未经声明与授权的 `minimum`、类型默认值或随机值伪装为业务测试数据；受控造数产物必须携带 generated_data 证据（配方与种子可追溯）并经 G4 人工确认。
+- 不把未经声明与授权的 `minimum`、类型默认值或随机值伪装为业务测试数据；受控造数产物必须携带 generated_data 证据（spec 与种子可追溯）并经 G4 人工确认。
 - 不在仓库内保存正式输入、生成资产、运行数据、报告、venv 或固定业务 fixture。
 - 不提供任意 SQL 控制台；数据库能力仅允许外置命名 SELECT/INSERT/UPDATE/DELETE，并受实例/库/表 permission、G6 和行数上限约束。
 - 不支持仅凭 OpenAPI 和口头范围启动的敏捷接口测试；正式闭环至少需要一种需求材料。
@@ -90,7 +90,7 @@ AutoTestMart-v2 当前采用可安装、资产外置、契约严格、CLI 统一
 ### 5.2 P1：密钥与环境治理
 
 - 接入企业 secret provider 时采用成熟 SDK。
-- 环境探活、权限和依赖检查形成独立 preflight。
+- 把环境探活、权限和依赖检查合并为独立的 preflight。
 - 证书、token 和代理值不得进入报告、manifest 或异常文本。
 
 ### 5.3 P1：独立 E2E 层

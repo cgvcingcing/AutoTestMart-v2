@@ -125,7 +125,7 @@ def approve_gate(
         if gate_id == "G4":
             ready, detail, evidence = data_readiness(workspace)
             if not ready:
-                raise WorkspaceConfigError(f"G4 测试数据尚不可确认：{detail}")
+                raise WorkspaceConfigError(f"G4 测试数据未满足确认条件：{detail}")
             evidence_hash = state.input_hashes.get("data", "")
         elif gate_id == "G6":
             if state.gates["G6"].status == GateStatus.NOT_APPLICABLE:
@@ -376,7 +376,7 @@ def _record_failure(state: OrchestrationState, detail: str) -> None:
     else:
         set_gate(
             state, "G8", GateStatus.PASSED,
-            f"执行失败，尚可进行 {state.max_failure_iterations - state.failure_iterations} 轮受控修正",
+            f"执行失败，还可受控修正 {state.max_failure_iterations - state.failure_iterations} 轮",
         )
 
 

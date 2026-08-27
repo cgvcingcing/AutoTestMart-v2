@@ -1,6 +1,6 @@
 """Mapping sidecar loading for controlled data generation.
 
-每个造数配方（``*.spec.yaml``）可搭配一个同名 ``*.mapping.yaml``，把 Misata
+每个造数 spec（``*.spec.yaml``）可搭配一个同名 ``*.mapping.yaml``，把 Misata
 生成的表字段映射为框架的 ``dataset_templates``，供 Dataset 批量展开使用。
 """
 

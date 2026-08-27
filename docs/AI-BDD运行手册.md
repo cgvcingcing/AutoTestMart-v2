@@ -13,7 +13,7 @@ python3 -m venv /absolute/path/to/venvs/autotestmart-v2
 /absolute/path/to/venvs/autotestmart-v2/bin/python -m pip install -e '.[dev]'
 ```
 
-`dev` 已包含数据库、Excel、报告和测试依赖。发布 wheel 的默认安装只提供 HTTP/BDD 核心能力；按需安装 `ai`、`database`、`excel`、`reporting` 或 `full` extra。
+`dev` 已包含数据库、Excel、报告和测试依赖。发布 wheel 的默认安装只包含 HTTP/BDD 核心功能；按需安装 `ai`、`database`、`excel`、`reporting` 或 `full` extra。
 
 如使用 LiteLLM：
 
@@ -132,7 +132,7 @@ $ATM --config "$CFG" generate --source-id SOURCE --operation-id OPERATION
 - openapi-spec-validator 先验证原始文档。
 - operation identity 为 `source_id + operation_id + method + path`；缺失 operationId 时生成稳定 ID。
 - 支持本地 `$ref` 和用于生成的保守 `allOf` 合并。
-- request scaffold 遇到外部或循环 `$ref`、无效 JSON Pointer、`oneOf`、`anyOf` 和 `discriminator` 时明确失败，不做猜测性降级。
+- request scaffold 遇到外部或循环 `$ref`、无效 JSON Pointer、`oneOf`、`anyOf` 和 `discriminator` 时直接报错，不猜测、不降级。
 - response operation index 允许在递归边界保留本地 `$ref`，避免为只读响应 schema 无限展开；运行时仍由 openapi-core 使用原始 OpenAPI 校验真实响应。
 - JSON、form-urlencoded、multipart 分别写入对应请求字段。
 - 无显式 `example/default/const/enum` 的被引用请求字段进入 `unresolved_fields`。
@@ -217,11 +217,11 @@ $ATM --config "$CFG" clean --dry-run
 $ATM --config "$CFG" clean
 ```
 
-只处理 manifest 中登记、位于 `<workspace>/generated`、`<workspace>/runtime` 或 `<workspace>/reports` 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 猜测删除；审计保留期结束后应按项目批准的归档/删除流程处置。
+只处理 manifest 中登记、位于 `<workspace>/generated`、`<workspace>/runtime` 或 `<workspace>/reports` 且 `cleanup: true` 的条目。输入、人工 Binding、设计草稿和正式 run 证据均标记为 `cleanup: false`，不会被普通 clean 误删；审计保留期结束后应按项目批准的归档/删除流程处置。
 
 ## 4. AI 编排层正式闭环
 
-新项目可以直接对 AI（Codex 或 Claude Code）说：”使用 `/external/autotestmart/ai-bdd.yaml` 开始这个需求的接口测试。”配置和材料已经齐全时直接进入门禁；未齐全时，AI 根据 `ai preflight` 一次列出缺失项，用户回复后自动补齐其有权修改的配置内容。
+新项目可以直接对 AI（Codex 或 Claude Code）说：“使用 `/external/autotestmart/ai-bdd.yaml` 开始这个需求的接口测试。”配置和材料已经齐全时直接进入门禁；未齐全时，AI 根据 `ai preflight` 一次列出缺失项，用户回复后自动补齐其有权修改的配置内容。
 
 当前同时支持 Codex 和 Claude Code 交互。核心协议和执行引擎不依赖特定 AI 专用格式；普通 CLI 不会自行完成需求分析、澄清和人工确认，也不会绕开门禁执行另一条 pipeline。
 
@@ -285,7 +285,7 @@ $ATM --config "$CFG" ai failure-note \
 | `unresolved_fields` 非空 | 从外部数据或人工评审提供明确值 |
 | 受控造数输入不存在 | `inputs.generated_data` 声明的目录缺失；补齐目录或移除该配置 |
 | generated_data 证据来源不可核实 | `source_ref` 不在受控造数目录内或文件不存在；改成真实存在的文件后重新确认 G4 |
-| 造数配方表名冲突 | 不同配方生成了同名表；调整配方表名或锚定文件名 |
+| 造数 spec 表名冲突 | 不同 spec 生成了同名表；调整 spec 表名或锚定文件名 |
 | 请求未发出 | 检查 StrictUndefined、TLS、代理和外部数据 |
 | `environment.kind=release` | 当前版本禁止正式执行，改用已确认的测试环境 |
 | 正式执行确认失效 | 资产、环境或执行参数已变化，重新执行 `ai approve-execution` |

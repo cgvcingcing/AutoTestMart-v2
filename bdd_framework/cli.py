@@ -325,17 +325,17 @@ def data_group() -> None:
 
 
 @data_group.command("generate")
-@click.option("--recipe", help="Recipe name under <generated-data>/recipes; defaults to all.")
+@click.option("--spec", "spec_name", help="Spec name under <generated-data>/specs; defaults to all.")
 @click.option("--seed", type=int, help="Default seed when the spec omits one; spec values win.")
 @_with_workspace
 def data_generate_command(
-    recipe: str | None,
+    spec_name: str | None,
     seed: int | None,
     workspace: WorkspaceConfig,
 ) -> None:
-    for result in generate_controlled_data(workspace, recipe=recipe, seed=seed):
+    for result in generate_controlled_data(workspace, spec=spec_name, seed=seed):
         tables = ", ".join(result.tables) or "none"
-        click.echo(f"generated: {result.recipe} ({result.mode}, seed={result.seed}); tables: {tables}")
+        click.echo(f"generated: {result.name} ({result.mode}, seed={result.seed}); tables: {tables}")
 
 
 @main.command("generate")

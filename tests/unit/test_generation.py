@@ -56,11 +56,11 @@ def _generated_workspace(workspace_factory, *, spec: str = ORDER_SPEC, mapping: 
         }
     )
     generated = roots["inputs"] / "generated-data"
-    recipes = generated / "recipes"
-    recipes.mkdir(parents=True, exist_ok=True)
-    (recipes / "orders.spec.yaml").write_text(spec, encoding="utf-8")
+    specs = generated / "specs"
+    specs.mkdir(parents=True, exist_ok=True)
+    (specs / "orders.spec.yaml").write_text(spec, encoding="utf-8")
     if mapping is not None:
-        (recipes / "orders.mapping.yaml").write_text(mapping, encoding="utf-8")
+        (specs / "orders.mapping.yaml").write_text(mapping, encoding="utf-8")
     anchors = generated / "anchors"
     anchors.mkdir(exist_ok=True)
     (anchors / "products.csv").write_text(
@@ -128,11 +128,11 @@ def test_generate_requires_configured_generated_data_input(workspace_factory):
         generate_controlled_data(workspace)
 
 
-def test_generate_rejects_unknown_recipe(workspace_factory):
+def test_generate_rejects_unknown_spec(workspace_factory):
     _, workspace = _generated_workspace(workspace_factory)
 
-    with pytest.raises(WorkspaceConfigError, match="未找到造数配方"):
-        generate_controlled_data(workspace, recipe="missing")
+    with pytest.raises(WorkspaceConfigError, match="未找到造数 spec"):
+        generate_controlled_data(workspace, spec="missing")
 
 
 def test_generate_writes_tables_templates_oracle_and_runs(workspace_factory):
@@ -142,7 +142,7 @@ def test_generate_writes_tables_templates_oracle_and_runs(workspace_factory):
     results = generate_controlled_data(workspace)
 
     generated = roots["inputs"] / "generated-data"
-    assert [result.recipe for result in results] == ["orders"]
+    assert [result.name for result in results] == ["orders"]
     assert results[0].mode == "schema"
     assert results[0].seed == 7
     for table in ("products", "orders"):
@@ -152,7 +152,7 @@ def test_generate_writes_tables_templates_oracle_and_runs(workspace_factory):
     assert (generated / "oracle" / "orders.json").is_file()
     runs = yaml.safe_load((generated / "runs.yaml").read_text(encoding="utf-8"))["runs"]
     assert len(runs) == 1
-    assert runs[0]["recipe"] == "orders"
+    assert runs[0]["name"] == "orders"
     assert runs[0]["seed"] == 7
     assert runs[0]["engine_version"]
 
@@ -207,10 +207,10 @@ def test_config_level_dataset_templates_merge_into_external_data(workspace_facto
     assert merged["dataset_templates"]["shared"]["dataset_prefix"] == "demo.shared"
 
 
-def test_generate_rejects_cross_recipe_table_collisions(workspace_factory):
+def test_generate_rejects_cross_spec_table_collisions(workspace_factory):
     roots, workspace = _generated_workspace(workspace_factory)
-    recipes = roots["inputs"] / "generated-data" / "recipes"
-    (recipes / "another.spec.yaml").write_text(
+    specs = roots["inputs"] / "generated-data" / "specs"
+    (specs / "another.spec.yaml").write_text(
         "name: another\nseed: 1\ntables:\n  orders:\n    rows: 2\n    columns:\n"
         "      order_id: {type: int, unique: true}\n",
         encoding="utf-8",
@@ -223,15 +223,15 @@ def test_generate_rejects_cross_recipe_table_collisions(workspace_factory):
     ), "冲突应在写盘前拒绝"
 
 
-def test_full_rebuild_removes_stale_recipe_outputs(workspace_factory):
+def test_full_rebuild_removes_stale_spec_outputs(workspace_factory):
     pytest.importorskip("misata")
     roots, workspace = _generated_workspace(workspace_factory)
     generate_controlled_data(workspace)
     generated = roots["inputs"] / "generated-data"
     assert (generated / "tables" / "orders.csv").is_file()
 
-    (generated / "recipes" / "orders.spec.yaml").unlink()
-    (generated / "recipes" / "members.spec.yaml").write_text(
+    (generated / "specs" / "orders.spec.yaml").unlink()
+    (generated / "specs" / "members.spec.yaml").write_text(
         "name: members\nseed: 2\ntables:\n  members:\n    rows: 3\n    columns:\n"
         "      member_id: {type: int, unique: true}\n",
         encoding="utf-8",
@@ -244,35 +244,35 @@ def test_full_rebuild_removes_stale_recipe_outputs(workspace_factory):
     assert not (generated / "oracle" / "orders.json").exists()
 
 
-def test_recipe_mode_refuses_to_overwrite_other_recipes_table(workspace_factory):
+def test_spec_mode_refuses_to_overwrite_other_specs_table(workspace_factory):
     pytest.importorskip("misata")
     roots, workspace = _generated_workspace(workspace_factory)
     generate_controlled_data(workspace)
-    recipes = roots["inputs"] / "generated-data" / "recipes"
-    (recipes / "extra.spec.yaml").write_text(
+    specs = roots["inputs"] / "generated-data" / "specs"
+    (specs / "extra.spec.yaml").write_text(
         "name: extra\nseed: 4\ntables:\n  extras:\n    rows: 2\n    columns:\n"
         "      extra_id: {type: int, unique: true}\n",
         encoding="utf-8",
     )
-    generate_controlled_data(workspace, recipe="extra")
-    # 让 extra 也产出 orders 表：orders.csv 归属配方 orders，单配方重建必须拒绝
-    (recipes / "extra.spec.yaml").write_text(
+    generate_controlled_data(workspace, spec="extra")
+    # 让 extra 也产出 orders 表：orders.csv 来自 spec orders，单 spec 重建必须拒绝
+    (specs / "extra.spec.yaml").write_text(
         "name: extra\nseed: 4\ntables:\n  orders:\n    rows: 2\n    columns:\n"
         "      order_id: {type: int, unique: true}\n",
         encoding="utf-8",
     )
 
     with pytest.raises(WorkspaceConfigError, match="完整重建"):
-        generate_controlled_data(workspace, recipe="extra")
+        generate_controlled_data(workspace, spec="extra")
 
 
-def test_recipe_mode_regenerates_own_tables(workspace_factory):
+def test_spec_mode_regenerates_own_tables(workspace_factory):
     pytest.importorskip("misata")
     roots, workspace = _generated_workspace(workspace_factory)
     generate_controlled_data(workspace)
     generated = roots["inputs"] / "generated-data"
 
-    generate_controlled_data(workspace, recipe="orders")
+    generate_controlled_data(workspace, spec="orders")
 
     assert (generated / "tables" / "orders.csv").is_file()
     assert (generated / "tables" / "products.csv").is_file()

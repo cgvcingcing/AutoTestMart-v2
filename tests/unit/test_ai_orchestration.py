@@ -51,9 +51,9 @@ def _reviewable_workspace(workspace_factory, *, generated_data: bool = False):
         encoding="utf-8",
     )
     if generated_data:
-        recipes_dir = roots["inputs"] / "generated-data" / "recipes"
-        recipes_dir.mkdir(parents=True, exist_ok=True)
-        (recipes_dir / "orders.spec.yaml").write_text(
+        specs_dir = roots["inputs"] / "generated-data" / "specs"
+        specs_dir.mkdir(parents=True, exist_ok=True)
+        (specs_dir / "orders.spec.yaml").write_text(
             "name: orders\nseed: 7\ntables: {}\n", encoding="utf-8"
         )
     return roots, load_workspace_config()
@@ -243,17 +243,17 @@ def _dataset_with_generated_evidence(workspace_factory, *, generated_data: bool,
         "field": "values.productId",
         "source_type": "generated_data",
         "source_ref": source_ref,
-        "note": "受控造数：配方已经测试人员评审",
+        "note": "受控造数：spec 已经测试人员评审",
     }]
     dataset_path.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return workspace, dataset_path
 
 
-def test_g4_accepts_generated_data_evidence_pointing_to_real_recipe(workspace_factory):
+def test_g4_accepts_generated_data_evidence_pointing_to_real_spec(workspace_factory):
     workspace, _ = _dataset_with_generated_evidence(
         workspace_factory,
         generated_data=True,
-        source_ref="generated-data/recipes/orders.spec.yaml#column=product_id",
+        source_ref="generated-data/specs/orders.spec.yaml#column=product_id",
     )
 
     state = approve_gate(workspace, "G4", reviewer="tester", note="generated_data 证据已核对")
@@ -264,9 +264,9 @@ def test_g4_accepts_generated_data_evidence_pointing_to_real_recipe(workspace_fa
 @pytest.mark.parametrize(
     "generated_data, source_ref, message",
     [
-        (True, "generated-data/recipes/missing.spec.yaml#column=product_id", "来源不存在"),
+        (True, "generated-data/specs/missing.spec.yaml#column=product_id", "来源不存在"),
         (True, "openapi/ping.openapi.yaml#column=product_id", "不在受控造数目录内"),
-        (False, "generated-data/recipes/orders.spec.yaml#column=product_id", "未配置 inputs.generated_data"),
+        (False, "generated-data/specs/orders.spec.yaml#column=product_id", "未配置 inputs.generated_data"),
     ],
 )
 def test_g4_blocks_generated_data_evidence_with_unverifiable_source(
@@ -286,8 +286,8 @@ def test_generated_data_change_invalidates_g4(workspace_factory):
     state = _approve_through_data(workspace)
     assert state.gates["G4"].status == GateStatus.APPROVED
 
-    recipe = workspace.generated_data_inputs()[0] / "recipes" / "orders.spec.yaml"
-    recipe.write_text("name: orders\nseed: 9\ntables: {}\n", encoding="utf-8")
+    spec_file = workspace.generated_data_inputs()[0] / "specs" / "orders.spec.yaml"
+    spec_file.write_text("name: orders\nseed: 9\ntables: {}\n", encoding="utf-8")
     state = refresh_orchestration_state(workspace)
 
     assert state.gates["G4"].status == GateStatus.PENDING

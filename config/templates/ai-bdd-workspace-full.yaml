@@ -1,6 +1,6 @@
 version: "2.0"
 
-# 高级能力参考模板。正式配置必须位于仓库外；不需要的模块应整体删除。
+# 高级配置参考模板。正式配置必须位于仓库外；不需要的模块应整体删除。
 workspace:
   root: /absolute/path/to/autotestmart-workspace
   project_name: 商城
@@ -21,7 +21,7 @@ inputs:
   # database_queries:
   #   - database-queries
   # 使用受控造数（autotestmart data generate）时再启用；
-  # 目录内存放配方、锚定的真实数据、生成产物与运行记录。
+  # 目录内存放造数 spec、锚定的真实数据、生成产物与运行记录。
   # generated_data:
   #   - generated-data
 

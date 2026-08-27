@@ -464,7 +464,7 @@ def _validate_generated_evidence(
     asset: dict,
     workspace: WorkspaceConfig,
 ) -> None:
-    """generated_data 证据必须指向受控造数目录内真实存在的配方或锚定文件。"""
+    """generated_data 证据必须指向受控造数目录内真实存在的 spec 或锚定文件。"""
     entries = [
         item
         for item in asset.get("evidence", []) or []

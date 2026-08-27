@@ -142,7 +142,7 @@ def _clarification_scaffold(source: str) -> str:
 
 
 def _prd_scaffold(source: str, clarification: str) -> str:
-    return f"""# 范式 PRD 草稿（模板脚手架）
+    return f"""# 规范化 PRD 草稿（模板脚手架）
 
 ## 原始需求全文
 

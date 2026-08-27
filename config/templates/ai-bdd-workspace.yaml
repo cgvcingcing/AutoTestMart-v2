@@ -28,5 +28,5 @@ environment:
 
 # 超时、重试、脱敏、匹配、编排和输出目录均使用框架默认值。
 # 当前框架面向测试环境，HTTPS 默认忽略证书校验，无需测试人员配置 TLS。
-# 数据库、外部数据源、代理、客户端证书或 AI provider 等能力见高级参考模板：
+# 数据库、外部数据源、代理、客户端证书或 AI provider 等可选配置见高级参考模板：
 # config/templates/ai-bdd-workspace-full.yaml
