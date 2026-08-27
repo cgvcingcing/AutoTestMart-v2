@@ -48,6 +48,7 @@ allure-report/
 *.log
 
 # 临时文件和缓存
+.reasonix/
 *.tmp
 *.bak
 *.swp
