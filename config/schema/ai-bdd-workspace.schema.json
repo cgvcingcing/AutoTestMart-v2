@@ -520,6 +520,24 @@
           ],
           "default": null,
           "title": "Database Queries"
+        },
+        "generated_data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generated Data"
         }
       },
       "required": [

@@ -64,8 +64,8 @@ OpenAPI 或设计输入发生变化后，旧的 prepared 资产版本会自动�
 ## 5. 测试数据证据
 
 - 只修复 referenced Case/Dataset 中的 `unresolved_fields`，并为对应 `evidence_required_fields` 写入结构化 evidence。
-- 允许的证据：需求原文、用户澄清、OpenAPI 显式 example/default/const/enum、受控外部数据源或命名查询。
-- 禁止把猜测值伪装成可执行数据；禁止通过修改 expected status/assertion 迎合实际响应。
+- 允许的证据：需求原文、用户澄清、OpenAPI 显式 example/default/const/enum、受控外部数据源（含 `generated_data` 受控造数配方与锚定数据）或命名查询。
+- 禁止把未声明的猜测值伪装成可执行数据；受控造数产物必须携带 `generated_data` 证据（指向受控造数目录内真实存在的配方或锚定文件）并经 G4 人工确认。禁止通过修改 expected status/assertion 迎合实际响应。
 - 展示修改差异和证据，用户确认后执行：
 
   ```bash

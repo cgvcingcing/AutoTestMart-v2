@@ -29,6 +29,9 @@ def load_external_data(
         "tables": {},
     }
     _merge_data(merged, env)
+    config_templates = config.model.dataset_templates
+    if config_templates:
+        _merge_data(merged, {"dataset_templates": config_templates})
     owns_database_runtime = False
     try:
         for source in env.get("data_sources", []) or []:

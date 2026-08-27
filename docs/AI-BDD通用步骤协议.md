@@ -133,7 +133,7 @@ datasets:
       productId: external-value
 ```
 
-生成器只采用 OpenAPI 中显式的 `example`、`default`、`const`、`enum`。其他被请求模板引用的字段进入 `unresolved_fields`；`minimum` 等约束不能冒充样例。
+生成器只采用 OpenAPI 中显式的 `example`、`default`、`const`、`enum`。其他被请求模板引用的字段进入 `unresolved_fields`；`minimum` 等约束不能冒充样例。批量业务数据通过受控造数生成（见《受控造数使用手册》），产物以 `generated_data` 证据引用，不在此自动填充。
 
 Case 不保存响应 Schema。schema 断言在运行时根据 Case 的 operation identity 使用外置 OpenAPI，并由 openapi-core 校验 prepared request 和 response；同一正式 run 只构建一次 operation index，并按 OpenAPI source 复用 validator，下一次 run 重新加载外置规范。
 

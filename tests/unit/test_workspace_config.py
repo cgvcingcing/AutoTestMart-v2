@@ -194,6 +194,24 @@ def test_committed_workspace_schema_matches_runtime_model():
     assert json.loads(schema_path.read_text(encoding="utf-8")) == WorkspaceConfigModel.model_json_schema()
 
 
+def test_generated_data_input_must_exist_when_configured(workspace_factory):
+    workspace_factory(
+        inputs={
+            "openapi": ["openapi"],
+            "raw_requirements": ["requirements/raw"],
+            "bdd_design": ["bdd-design"],
+            "generated_data": ["generated-data"],
+        }
+    )
+    config = load_workspace_config()
+
+    errors = validate_workspace_inputs(config)
+    assert any("受控造数输入不存在" in item for item in errors)
+
+    (config.input_root / "generated-data").mkdir()
+    assert not any("受控造数输入不存在" in item for item in validate_workspace_inputs(config))
+
+
 @pytest.mark.parametrize(
     "template_name",
     ["ai-bdd-workspace.yaml", "ai-bdd-workspace-full.yaml"],

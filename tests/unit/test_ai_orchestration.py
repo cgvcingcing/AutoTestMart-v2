@@ -27,14 +27,15 @@ from bdd_framework.orchestration.service import (
 )
 
 
-def _reviewable_workspace(workspace_factory):
-    roots = workspace_factory(
-        inputs={
-            "openapi": ["openapi"],
-            "raw_requirements": ["requirements/raw"],
-            "bdd_design": ["bdd-design"],
-        }
-    )
+def _reviewable_workspace(workspace_factory, *, generated_data: bool = False):
+    inputs = {
+        "openapi": ["openapi"],
+        "raw_requirements": ["requirements/raw"],
+        "bdd_design": ["bdd-design"],
+    }
+    if generated_data:
+        inputs["generated_data"] = ["generated-data"]
+    roots = workspace_factory(inputs=inputs)
     raw_dir = roots["inputs"] / "requirements" / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     (raw_dir / "ping.md").write_text("调用 ping 接口时应返回成功。\n", encoding="utf-8")
@@ -49,6 +50,12 @@ def _reviewable_workspace(workspace_factory):
 """,
         encoding="utf-8",
     )
+    if generated_data:
+        recipes_dir = roots["inputs"] / "generated-data" / "recipes"
+        recipes_dir.mkdir(parents=True, exist_ok=True)
+        (recipes_dir / "orders.spec.yaml").write_text(
+            "name: orders\nseed: 7\ntables: {}\n", encoding="utf-8"
+        )
     return roots, load_workspace_config()
 
 
@@ -218,6 +225,73 @@ def test_g4_requires_structured_evidence_for_resolved_fields(workspace_factory):
     dataset_path.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
     state = approve_gate(workspace, "G4", reviewer="tester", note="证据已补齐")
     assert state.gates["G4"].status == GateStatus.APPROVED
+
+
+def _dataset_with_generated_evidence(workspace_factory, *, generated_data: bool, source_ref: str):
+    _, workspace = _reviewable_workspace(workspace_factory, generated_data=generated_data)
+    initialize_orchestration(workspace)
+    approve_gate(workspace, "G1", reviewer="tester", note="需求已确认")
+    approve_gate(workspace, "G2", reviewer="tester", note="设计已确认")
+    prepare_execution_assets(workspace)
+    _confirm_generated_binding(workspace)
+    dataset_path = next(workspace.dataset_dir().rglob("*.yaml"))
+    document = yaml.safe_load(dataset_path.read_text(encoding="utf-8"))
+    dataset = next(iter(document["datasets"].values()))
+    dataset["unresolved_fields"] = []
+    dataset["evidence_required_fields"] = ["values.productId"]
+    dataset["evidence"] = [{
+        "field": "values.productId",
+        "source_type": "generated_data",
+        "source_ref": source_ref,
+        "note": "受控造数：配方已经测试人员评审",
+    }]
+    dataset_path.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return workspace, dataset_path
+
+
+def test_g4_accepts_generated_data_evidence_pointing_to_real_recipe(workspace_factory):
+    workspace, _ = _dataset_with_generated_evidence(
+        workspace_factory,
+        generated_data=True,
+        source_ref="generated-data/recipes/orders.spec.yaml#column=product_id",
+    )
+
+    state = approve_gate(workspace, "G4", reviewer="tester", note="generated_data 证据已核对")
+
+    assert state.gates["G4"].status == GateStatus.APPROVED
+
+
+@pytest.mark.parametrize(
+    "generated_data, source_ref, message",
+    [
+        (True, "generated-data/recipes/missing.spec.yaml#column=product_id", "来源不存在"),
+        (True, "openapi/ping.openapi.yaml#column=product_id", "不在受控造数目录内"),
+        (False, "generated-data/recipes/orders.spec.yaml#column=product_id", "未配置 inputs.generated_data"),
+    ],
+)
+def test_g4_blocks_generated_data_evidence_with_unverifiable_source(
+    workspace_factory, generated_data, source_ref, message
+):
+    workspace, _ = _dataset_with_generated_evidence(
+        workspace_factory, generated_data=generated_data, source_ref=source_ref
+    )
+
+    with pytest.raises(WorkspaceConfigError, match=message):
+        approve_gate(workspace, "G4", reviewer="tester", note="来源不可核实")
+
+
+def test_generated_data_change_invalidates_g4(workspace_factory):
+    _, workspace = _reviewable_workspace(workspace_factory, generated_data=True)
+
+    state = _approve_through_data(workspace)
+    assert state.gates["G4"].status == GateStatus.APPROVED
+
+    recipe = workspace.generated_data_inputs()[0] / "recipes" / "orders.spec.yaml"
+    recipe.write_text("name: orders\nseed: 9\ntables: {}\n", encoding="utf-8")
+    state = refresh_orchestration_state(workspace)
+
+    assert state.gates["G4"].status == GateStatus.PENDING
+    assert state.gates["G5"].status == GateStatus.PENDING
 
 
 def test_g4_data_readiness_expands_outline_dataset_placeholders(workspace_factory):

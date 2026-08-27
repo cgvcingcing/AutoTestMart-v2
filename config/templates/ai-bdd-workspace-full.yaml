@@ -20,6 +20,10 @@ inputs:
   # 使用数据库命名查询时再启用；对应目录必须真实存在。
   # database_queries:
   #   - database-queries
+  # 使用受控造数（autotestmart data generate）时再启用；
+  # 目录内存放配方、锚定的真实数据、生成产物与运行记录。
+  # generated_data:
+  #   - generated-data
 
 outputs:
   clarification: clarification

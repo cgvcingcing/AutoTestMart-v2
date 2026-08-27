@@ -28,6 +28,7 @@ class InputConfig(ConfigModel):
     normalized_prd: PathList | None = None
     bdd_design: PathList | None = None
     database_queries: PathList | None = None
+    generated_data: PathList | None = None
 
 
 class OutputConfig(ConfigModel):

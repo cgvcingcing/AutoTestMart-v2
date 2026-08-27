@@ -32,6 +32,7 @@ charset-normalizer==3.4.9
 click==8.4.2
     # via
     #   autotestmart (pyproject.toml)
+    #   misata
     #   pip-tools
 colorama==0.4.6
     # via behave
@@ -45,6 +46,8 @@ docker==7.2.0
     # via testcontainers
 et-xmlfile==2.0.0
     # via openpyxl
+faker==40.37.0
+    # via misata
 gherkin-official==41.0.0
     # via autotestmart (pyproject.toml)
 idna==3.18
@@ -54,7 +57,9 @@ iniconfig==2.3.0
 isodate==0.7.2
     # via openapi-core
 jinja2==3.1.6
-    # via autotestmart (pyproject.toml)
+    # via
+    #   autotestmart (pyproject.toml)
+    #   misata
 jsonpath-ng==1.8.0
     # via autotestmart (pyproject.toml)
 jsonschema==4.26.0
@@ -72,12 +77,25 @@ jsonschema-specifications==2025.9.1
     #   openapi-schema-validator
 lazy-object-proxy==1.12.0
     # via openapi-spec-validator
+markdown-it-py==4.2.0
+    # via rich
 markupsafe==3.0.3
     # via
     #   jinja2
     #   werkzeug
+mdurl==0.1.2
+    # via markdown-it-py
+misata==0.9.6.31
+    # via autotestmart (pyproject.toml)
 more-itertools==11.1.0
     # via openapi-core
+networkx==3.6.1
+    # via misata
+numpy==2.4.6
+    # via
+    #   misata
+    #   pandas
+    #   scipy
 openapi-core==0.19.5
     # via autotestmart (pyproject.toml)
 openapi-schema-validator==0.6.3
@@ -95,6 +113,8 @@ packaging==26.2
     #   build
     #   pytest
     #   wheel
+pandas==3.0.5
+    # via misata
 parse==1.22.1
     # via
     #   behave
@@ -113,11 +133,15 @@ pluggy==1.6.0
 pycparser==3.0
     # via cffi
 pydantic==2.13.4
-    # via autotestmart (pyproject.toml)
+    # via
+    #   autotestmart (pyproject.toml)
+    #   misata
 pydantic-core==2.46.4
     # via pydantic
 pygments==2.20.0
-    # via pytest
+    # via
+    #   pytest
+    #   rich
 pymysql==1.2.0
     # via
     #   autotestmart (pyproject.toml)
@@ -128,12 +152,15 @@ pyproject-hooks==1.2.0
     #   pip-tools
 pytest==9.1.1
     # via autotestmart (pyproject.toml)
+python-dateutil==2.9.0.post0
+    # via pandas
 python-dotenv==1.2.2
     # via testcontainers
 pyyaml==6.0.3
     # via
     #   autotestmart (pyproject.toml)
     #   jsonschema-path
+    #   misata
 rapidfuzz==3.14.5
     # via autotestmart (pyproject.toml)
 referencing==0.36.2
@@ -148,14 +175,19 @@ requests==2.34.2
     #   jsonschema-path
 rfc3339-validator==0.1.4
     # via openapi-schema-validator
+rich==15.0.0
+    # via misata
 rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
+scipy==1.17.1
+    # via misata
 six==1.17.0
     # via
     #   behave
     #   parse-type
+    #   python-dateutil
     #   rfc3339-validator
 sqlalchemy==2.0.51
     # via

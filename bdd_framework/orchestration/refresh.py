@@ -10,7 +10,11 @@ from typing import Iterable
 
 from bdd_framework.bdd.examples import expand_for_examples, find_placeholders
 from bdd_framework.binding.repository import load_binding_documents
-from bdd_framework.config.workspace import WorkspaceConfig, validate_workspace_inputs
+from bdd_framework.config.workspace import (
+    WorkspaceConfig,
+    ensure_within,
+    validate_workspace_inputs,
+)
 from bdd_framework.domain import ArtifactNames, BindingStatus, ScenarioScope
 from bdd_framework.infrastructure.yaml import load_yaml
 from bdd_framework.openapi.index import build_operation_index, operations_require_authentication
@@ -38,7 +42,11 @@ def refresh_state(
         "openapi": hash_paths(workspace.openapi_inputs()),
         "design": hash_paths(workspace.design_feature_inputs()),
         "bindings": hash_paths([workspace.binding_dir()]),
-        "data": hash_paths([workspace.case_dir(), workspace.dataset_dir()]),
+        "data": hash_paths([
+            workspace.case_dir(),
+            workspace.dataset_dir(),
+            *workspace.generated_data_inputs(),
+        ]),
         "environment": environment_hash(workspace),
     }
     try:
@@ -230,6 +238,7 @@ def data_readiness(workspace: WorkspaceConfig) -> tuple[bool, str, list[str]]:
                         issues.append(f"Case {case_id} 未解决：{case['unresolved_fields']}")
                     elif case is not None:
                         _append_missing_evidence(issues, f"Case {case_id}", case)
+                        _validate_generated_evidence(issues, f"Case {case_id}", case, workspace)
                     dataset_id = resolved_operation.get("dataset_id")
                     if dataset_id:
                         dataset = datasets.get(str(dataset_id))
@@ -239,6 +248,7 @@ def data_readiness(workspace: WorkspaceConfig) -> tuple[bool, str, list[str]]:
                             issues.append(f"Dataset {dataset_id} 未解决：{dataset['unresolved_fields']}")
                         else:
                             _append_missing_evidence(issues, f"Dataset {dataset_id}", dataset)
+                            _validate_generated_evidence(issues, f"Dataset {dataset_id}", dataset, workspace)
     for directory in (workspace.case_dir(), workspace.dataset_dir()):
         if directory.exists():
             evidence.update(str(path) for path in directory.rglob("*.yaml"))
@@ -446,6 +456,39 @@ def _append_missing_evidence(issues: list[str], label: str, asset: dict) -> None
     missing = sorted(required - provided)
     if missing:
         issues.append(f"{label} 缺少字段证据：{missing}")
+
+
+def _validate_generated_evidence(
+    issues: list[str],
+    label: str,
+    asset: dict,
+    workspace: WorkspaceConfig,
+) -> None:
+    """generated_data 证据必须指向受控造数目录内真实存在的配方或锚定文件。"""
+    entries = [
+        item
+        for item in asset.get("evidence", []) or []
+        if isinstance(item, dict) and item.get("source_type") == "generated_data"
+    ]
+    if not entries:
+        return
+    controlled_roots = workspace.generated_data_inputs()
+    if not controlled_roots:
+        issues.append(f"{label} 存在 generated_data 证据但未配置 inputs.generated_data")
+        return
+    for item in entries:
+        source_ref = str(item.get("source_ref", ""))
+        ref_path = source_ref.split("#", 1)[0]
+        if not ref_path:
+            issues.append(f"{label} generated_data 证据 {item.get('field')} 缺少来源文件")
+            continue
+        try:
+            resolved = ensure_within(workspace.input_root / ref_path, tuple(controlled_roots))
+        except Exception:
+            issues.append(f"{label} generated_data 证据 {item.get('field')} 来源不在受控造数目录内：{source_ref}")
+            continue
+        if not resolved.is_file():
+            issues.append(f"{label} generated_data 证据 {item.get('field')} 来源不存在：{source_ref}")
 
 
 def _invalidate_changed_approval(

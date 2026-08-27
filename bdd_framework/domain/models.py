@@ -364,7 +364,9 @@ class Dataset(StrictModel):
 
 class FieldEvidence(StrictModel):
     field: str = Field(min_length=1)
-    source_type: Literal["requirement", "openapi", "user_confirmation", "named_query"]
+    source_type: Literal[
+        "requirement", "openapi", "user_confirmation", "named_query", "generated_data"
+    ]
     source_ref: str = Field(min_length=1)
     note: str = ""
 

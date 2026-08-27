@@ -130,10 +130,10 @@ class WorkspaceConfig:
 
     def run_quality_report_dir(self, run_id: str) -> Path:
         run_id = validate_run_id(run_id)
-        return self.quality_report_dir() / run_id
+        return self.quality_report_dir() / "runs" / run_id
 
     def latest_run_manifest_path(self) -> Path:
-        return self.report_root / "latest-run.yaml"
+        return self.quality_report_dir() / "latest-run.yaml"
 
     def latest_execution_manifest_path(self) -> Path:
         return self.runtime_root / "latest-execution.yaml"
@@ -191,6 +191,9 @@ class WorkspaceConfig:
 
     def database_query_paths(self) -> list[Path]:
         return self.input_paths("database_queries")
+
+    def generated_data_inputs(self) -> list[Path]:
+        return self.input_paths("generated_data")
 
     def allowed_cleanup_roots(self) -> tuple[Path, Path, Path]:
         return (self.generated_root, self.runtime_root, self.report_root)
@@ -282,6 +285,9 @@ def validate_workspace_inputs(config: WorkspaceConfig) -> list[str]:
     for path in config.database_query_paths():
         if not path.exists():
             errors.append(f"数据库命名查询输入不存在：{path}")
+    for path in config.generated_data_inputs():
+        if not path.exists():
+            errors.append(f"受控造数输入不存在：{path}")
     for source in config.environment().get("data_sources", []) or []:
         path = source.get("path")
         if path and not Path(path).exists():

@@ -28,6 +28,7 @@ from bdd_framework.application.report_service import generate_quality_reports
 from bdd_framework.application.requirements import record_normalized_requirement
 from bdd_framework.binding.generator import generate_bindings
 from bdd_framework.binding.repository import approve_binding, load_binding_documents
+from bdd_framework.generation import generate_controlled_data
 from bdd_framework.config.workspace import (
     WorkspaceConfig,
     WorkspaceConfigError,
@@ -316,6 +317,25 @@ def binding_approve(
         workspace=workspace,
     )
     click.echo(f"binding confirmed: {scenario_id}; {path}")
+
+
+@main.group("data")
+def data_group() -> None:
+    """Maintain controlled synthetic test data under inputs.generated_data."""
+
+
+@data_group.command("generate")
+@click.option("--recipe", help="Recipe name under <generated-data>/recipes; defaults to all.")
+@click.option("--seed", type=int, help="Default seed when the spec omits one; spec values win.")
+@_with_workspace
+def data_generate_command(
+    recipe: str | None,
+    seed: int | None,
+    workspace: WorkspaceConfig,
+) -> None:
+    for result in generate_controlled_data(workspace, recipe=recipe, seed=seed):
+        tables = ", ".join(result.tables) or "none"
+        click.echo(f"generated: {result.recipe} ({result.mode}, seed={result.seed}); tables: {tables}")
 
 
 @main.command("generate")

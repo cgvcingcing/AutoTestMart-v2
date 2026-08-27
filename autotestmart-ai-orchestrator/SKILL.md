@@ -9,7 +9,7 @@ description: 在 AutoTestMart 项目中编排从仓库外需求材料和 OpenAPI
 
 以当前交互 AI（Codex 或 Claude Code）作为编排层，以 `autotestmart` CLI 作为确定性核心。核心状态、资产协议和执行引擎不得依赖特定 AI 私有格式，支持在不同交互 AI 之间切换。正式材料和产物只允许存在于配置声明的仓库外 workspace。
 
-不得替代人工确认业务规则、设计态用例、Binding、测试数据证据或副作用授权。不得编造测试数据，不得为了通过而静默修改预期结果。
+不得替代人工确认业务规则、设计态用例、Binding、测试数据证据或副作用授权。不得无来源编造测试数据；批量数据必须通过受控造数生成（声明配方与种子，产物可追溯）并经 G4 人工确认。不得为了通过而静默修改预期结果。
 
 ## 启动协议
 
@@ -41,7 +41,7 @@ description: 在 AutoTestMart 项目中编排从仓库外需求材料和 OpenAPI
 - 将歧义、矛盾、缺失规则、环境和鉴权问题转成清晰问题；等待回答后再完善需求理解。
 - 用户明确确认需求理解后，记录 G1；用户明确确认设计态用例后，记录 G2。沉默、未回复和 AI 自评不构成人工确认。
 - Binding 只能生成 candidate；测试人员核对 operation identity、Case、Dataset、断言、effect 和评审信息，填写 operations 后必须通过 `binding approve` 生成当前内容的 `reviewed_fingerprint`，不得手填 confirmed 指纹。
-- 数据修正必须引用需求、OpenAPI example/default/const/enum、命名查询或用户明确回答，并为每个 `evidence_required_fields` 条目写入结构化 evidence；记录证据和差异后才能确认 G4。
+- 数据修正必须引用需求、OpenAPI example/default/const/enum、命名查询、用户明确回答或受控造数配方（`generated_data` 证据必须指向受控造数目录内真实存在的配方或锚定文件），并为每个 `evidence_required_fields` 条目写入结构化 evidence；记录证据和差异后才能确认 G4。
 - 数据库写入或其他副作用存在时必须单独确认 G6。
 - `environment.kind` 只允许 `test/release`；`release` 禁止正式执行。环境名称、类型或地址变化后，按门禁规则重新确认 G4/G6，并重新取得执行确认。
 - 每次 `ai pipeline` 前执行 `ai approve-execution`。确认只使用一次，并与当前资产、环境、副作用、tags 和 Allure 参数绑定；失败重跑也要重新确认。

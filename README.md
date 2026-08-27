@@ -131,7 +131,7 @@ ATM=/absolute/path/to/venvs/autotestmart-v2/bin/autotestmart
 CFG=/absolute/path/to/workspace/ai-bdd.yaml
 ```
 
-正式执行只有 `ai pipeline` 一个入口。`validate`、`generate`、`binding`、`compile`、`report` 和 `clean` 是 AI 编排层在闭环中调用的确定性工具，不构成另一条普通 pipeline。
+正式执行只有 `ai pipeline` 一个入口。`validate`、`generate`、`data`、`binding`、`compile`、`report` 和 `clean` 是 AI 编排层在闭环中调用的确定性工具，不构成另一条普通 pipeline。
 
 在 AI 编排层（Codex 或 Claude Code）中可以直接说：”使用 `/absolute/path/to/workspace/ai-bdd.yaml` 开始这个需求的接口测试。”AI 先执行只读前置检查，将当前可发现的缺失项一次列完；用户补充后，由 AI 更新外置配置或材料并重新检查。
 
@@ -146,6 +146,8 @@ $ATM --config "$CFG" ai approve G1 --reviewer tester --note '需求澄清完成'
 $ATM --config "$CFG" ai approve G2 --reviewer tester --note '测试设计已评审'
 $ATM --config "$CFG" ai prepare
 # 人工填写 Binding 后执行 binding approve；基于结构化 evidence 修正测试数据
+# 批量数据不足时先用受控造数生成（可选，见 docs/受控造数使用手册.md）：
+$ATM --config "$CFG" data generate
 $ATM --config "$CFG" ai approve G4 --reviewer tester --note '测试数据证据已核对'
 $ATM --config "$CFG" ai approve-execution --reviewer tester --note '确认在 test 环境执行当前全部场景'
 $ATM --config "$CFG" ai pipeline
@@ -166,7 +168,7 @@ $ATM --config "$CFG" ai pipeline
 - 候选匹配永远不会自动变成 `confirmed`。
 - confirmed Binding 必须包含完整 operation identity、operation effect、operations、reviewer、ISO 时间、说明和匹配当前内容的 `reviewed_fingerprint`。
 - Case、Dataset 和 Binding 的 operation identity 必须完全一致；Dataset 还必须属于指定 Case。
-- 无显式 example/default/const/enum 的请求字段进入 `unresolved_fields`，不会伪造可执行数据。
+- 无显式 example/default/const/enum 的请求字段进入 `unresolved_fields`，不会伪造可执行数据；批量数据经 `data generate` 受控造数生成，产物以 `generated_data` 证据引用并受 G4 约束。
 - Case 不嵌入响应 Schema；运行时从外置原始 OpenAPI 读取并由 openapi-core 校验。
 - Spring/Java 兼容默认关闭；启用时只转换运行时副本，nullable 仅接受 `Schema.property` 精确白名单，不按描述文本猜测。
 - 所有持久化执行证据在写入前递归脱敏。
