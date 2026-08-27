@@ -1,7 +1,7 @@
 """Controlled synthetic data generation orchestration.
 
 生成能力全部委托 Misata：配方即 Misata 原生 ``misata.yaml``（或带 ``mimic``
-块的锚定克隆配方），本模块只负责目录落位、映射模板产出与运行记录。
+块、锚定真实数据的配方），本模块只负责把产物写进约定目录、汇总映射模板和记录运行历史。
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def generate_controlled_data(
     recipe: str | None = None,
     seed: int | None = None,
 ) -> list[GenerationResult]:
-    """按配方生成受控测试数据并落位到 inputs.generated_data 目录。
+    """按配方生成受控测试数据并写入 inputs.generated_data 目录。
 
     不带 ``recipe`` 时是完整重建：先清空 tables/ 与 oracle/ 的旧产物，再生成全部配方。
     带 ``recipe`` 时只重生成该配方；如目标表文件归属其他配方则拒绝覆盖。

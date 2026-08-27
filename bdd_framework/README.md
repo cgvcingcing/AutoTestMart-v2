@@ -13,7 +13,7 @@
 | HTTP 执行 | `runtime/http.py`、`runtime/templates.py` | requests、urllib3、Jinja2 |
 | OpenAPI 运行时校验 | `openapi/runtime.py` | openapi-core |
 | 数据库查询、断言与受控变更 | `database/` | SQLAlchemy、PyMySQL、SQLGlot、Tenacity |
-| 受控造数 | `generation/` | Misata（可选 `generator` extra）负责生成，本包只做目录落位、映射与运行记录 |
+| 受控造数 | `generation/` | Misata（可选 `generator` extra）负责生成，本包只负责目录、映射和运行记录 |
 | Behave 支持 | `behave_support/` | Behave、可选 Allure、importlib.resources |
 | AI 草稿 | `ai/` | Template provider、可选 LiteLLM |
 | 脱敏与报告 | `config/redaction.py`、`reporting/` | 薄领域适配层 |

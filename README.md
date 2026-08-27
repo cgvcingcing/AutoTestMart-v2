@@ -168,7 +168,7 @@ $ATM --config "$CFG" ai pipeline
 - 候选匹配永远不会自动变成 `confirmed`。
 - confirmed Binding 必须包含完整 operation identity、operation effect、operations、reviewer、ISO 时间、说明和匹配当前内容的 `reviewed_fingerprint`。
 - Case、Dataset 和 Binding 的 operation identity 必须完全一致；Dataset 还必须属于指定 Case。
-- 无显式 example/default/const/enum 的请求字段进入 `unresolved_fields`，不会伪造可执行数据；批量数据经 `data generate` 受控造数生成，产物以 `generated_data` 证据引用并受 G4 约束。
+- 无显式 example/default/const/enum 的请求字段进入 `unresolved_fields`，不会伪造可执行数据；批量数据用 `data generate` 受控生成，靠 `generated_data` 证据引用，仍需 G4 人工确认。
 - Case 不嵌入响应 Schema；运行时从外置原始 OpenAPI 读取并由 openapi-core 校验。
 - Spring/Java 兼容默认关闭；启用时只转换运行时副本，nullable 仅接受 `Schema.property` 精确白名单，不按描述文本猜测。
 - 所有持久化执行证据在写入前递归脱敏。

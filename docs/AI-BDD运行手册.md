@@ -238,7 +238,7 @@ $ATM --config "$CFG" ai approve G2 --reviewer '<测试人员>' --note '<设计�
 $ATM --config "$CFG" ai prepare
 # 人工填写 candidate Binding；测试人员执行 binding approve，AI 不能代替确认
 $ATM --config "$CFG" ai refresh
-# 批量数据不足时可先受控造数（可选，见 docs/受控造数使用手册.md）：
+# 批量数据不足时可先用受控造数生成（可选，见 docs/受控造数使用手册.md）：
 $ATM --config "$CFG" data generate
 # AI 基于明确证据修正 referenced Case/Dataset；测试人员确认后：
 $ATM --config "$CFG" ai approve G4 --reviewer '<测试人员>' --note '<数据证据与差异>'
@@ -284,7 +284,7 @@ $ATM --config "$CFG" ai failure-note \
 | Case/Dataset identity 不一致 | 重新生成资产并修正 Binding |
 | `unresolved_fields` 非空 | 从外部数据或人工评审提供明确值 |
 | 受控造数输入不存在 | `inputs.generated_data` 声明的目录缺失；补齐目录或移除该配置 |
-| generated_data 证据来源不可核实 | 证据 `source_ref` 不在受控造数目录内或文件不存在；修正指向后重新确认 G4 |
+| generated_data 证据来源不可核实 | `source_ref` 不在受控造数目录内或文件不存在；改成真实存在的文件后重新确认 G4 |
 | 造数配方表名冲突 | 不同配方生成了同名表；调整配方表名或锚定文件名 |
 | 请求未发出 | 检查 StrictUndefined、TLS、代理和外部数据 |
 | `environment.kind=release` | 当前版本禁止正式执行，改用已确认的测试环境 |
