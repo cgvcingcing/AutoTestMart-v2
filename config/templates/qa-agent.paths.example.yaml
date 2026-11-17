@@ -1,3 +1,7 @@
+# 填写已有资料的路径；单文件或目录均可，相对路径按本文件所在目录解析。未提供的字段留空。
 requirements: ""
+# 接口资料：Charles 导出的 HAR / JSON Session、接口说明或 curl 文本。
 interfaces: ""
 samples: ""
+# 结果目录，留空时默认写入当前用户的 Downloads。
+output_dir: ""

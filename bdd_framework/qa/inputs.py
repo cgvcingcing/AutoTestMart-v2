@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import csv
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -20,7 +21,9 @@ import yaml
 from bdd_framework.config.models import RedactionConfig
 from bdd_framework.config.redaction import redact_data
 from bdd_framework.qa.config import QAConfig, QAError, require_external
-from bdd_framework.qa.models import GROUP_LABELS, Question, Source
+from bdd_framework.qa.captures import is_capture, render
+from bdd_framework.qa.models import GROUP_LABELS, Question, Source, Visual
+from bdd_framework.qa.visuals import MAX_IMAGES, decode_data_uri, export_image, tile_image, write_bytes
 
 
 MAX_BYTES = 40_000_000
@@ -50,28 +53,55 @@ def safe(value: object) -> object:
     return visit(redacted)
 
 
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+SKIPPED_TAGS = {"script", "style", "nav", "button", "noscript", "template", "footer", "svg", "head"}
+SKIPPED_CLASSES = {"sidebar", "toc", "foot", "footer", "side-head", "side-foot", "hero-meta", "fl-badge"}
+
+
 class HTMLText(HTMLParser):
+    """Collect visible text and images, remembering whether they sit in article/main."""
+
     def __init__(self) -> None:
         super().__init__()
-        self.parts: list[str] = []
-        self.images: list[str] = []
-        self.hidden = 0
+        self.stack: list[tuple[str, bool]] = []
+        self.parts: list[tuple[str, str]] = []
+        self.images: list[tuple[str, str, str, str]] = []
+
+    def _skipped(self) -> bool:
+        return any(skip for _, skip in self.stack)
+
+    def _scope(self) -> str:
+        tags = {tag for tag, _ in self.stack}
+        return "article" if "article" in tags else "main" if "main" in tags else "body"
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in {"script", "style"}:
-            self.hidden += 1
+        values = dict(attrs)
         if tag == "img":
-            source = dict(attrs).get("src")
-            if source:
-                self.images.append(source)
+            if not self._skipped() and values.get("src"):
+                alt = " ".join((values.get("alt") or "").split())[:200]
+                near = next((text for scope, text in reversed(self.parts) if not text.startswith("[图片 ")), "")
+                self.images.append((values["src"] or "", alt, near[:80], self._scope()))
+                self.parts.append((self._scope(), f"[图片 {len(self.images):02d}：{alt or '无替代文字'}]"))
+            return
+        if tag in VOID_TAGS:
+            return
+        classes = set((values.get("class") or "").split())
+        skip = tag in SKIPPED_TAGS or bool(classes & SKIPPED_CLASSES) or "hidden" in values or values.get("aria-hidden") == "true"
+        self.stack.append((tag, skip))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in {"script", "style"}:
-            self.hidden = max(0, self.hidden - 1)
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                return
 
     def handle_data(self, data: str) -> None:
-        if not self.hidden and data.strip():
-            self.parts.append(data.strip())
+        if not self._skipped() and data.strip():
+            self.parts.append((self._scope(), " ".join(data.split())))
+
+    def chosen(self) -> str:
+        scopes = {scope for scope, _ in self.parts} | {image[3] for image in self.images}
+        return "article" if "article" in scopes else "main" if "main" in scopes else "body"
 
 
 def _decode(raw: bytes) -> str:
@@ -91,29 +121,87 @@ def _bounded_zip(raw: bytes) -> ZipFile:
     return archive
 
 
-def _extract(path: Path, raw: bytes) -> tuple[str, list[str], list[str]]:
+def _html(path: Path, raw: bytes, assets: Path | None, images: list[Visual], notes: list[str]) -> tuple[str, list[str]]:
+    parser = HTMLText()
+    parser.feed(_decode(raw))
+    scope = parser.chosen()
+    keep = (lambda item: item == "article") if scope == "article" else (lambda item: item in {"article", "main"}) if scope == "main" else (lambda item: True)
+    visuals: list[str] = []
+    skipped: Counter[str] = Counter()
+    numbering = {}
+    for number, (source, alt, near, where) in enumerate(parser.images, 1):
+        if not keep(where):
+            continue
+        numbering[number] = len(numbering) + 1
+        index = numbering[number]
+        parsed = urlsplit(source)
+        if parsed.scheme == "data":
+            if assets is None:
+                skipped["内嵌图片未导出（缺少项目记录目录）"] += 1
+                continue
+            if len(images) >= MAX_IMAGES:
+                skipped[f"超过 {MAX_IMAGES} 张的图片未导出"] += 1
+                continue
+            content, reason = decode_data_uri(source)
+            if content is None:
+                skipped[reason] += 1
+                continue
+            asset = export_image(content, assets)
+        elif parsed.scheme or parsed.netloc:
+            skipped["远程图片未下载，需要另存为本地图片或由交互端核对"] += 1
+            continue
+        else:
+            asset = (path.parent / unquote(parsed.path)).resolve()
+            if not (asset.is_relative_to(path.parent) and asset.is_file() and asset.suffix.lower() in IMAGE_SUFFIXES):
+                skipped["本地图片无法安全读取，需要补充图片资料"] += 1
+                continue
+            require_external(asset)
+        images.append(Visual(index=index, path=str(asset), alt=alt, near_text=near))
+        visuals.append(str(asset))
+    for reason, count in skipped.items():
+        notes.append(f"{count} 张图片：{reason}。")
+    text = []
+    for where, part in parser.parts:
+        if not keep(where):
+            continue
+        match = re.fullmatch(r"\[图片 (\d+)：(.*)\]", part)
+        text.append(f"[图片 {numbering[int(match.group(1))]:02d}：{match.group(2)}]" if match else part)
+    if scope != "body":
+        notes.append(f"只读取了正文区域（{scope}），已跳过目录、导航和页脚。")
+    return "\n".join(text), visuals
+
+
+def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Visual] | None = None,
+             derived: list[str] | None = None) -> tuple[str, list[str], list[str]]:
     suffix = path.suffix.lower()
     notes: list[str] = []
     visuals: list[str] = []
+    images = [] if images is None else images
+    derived = [] if derived is None else derived
     if suffix in {".html", ".htm"}:
-        parser = HTMLText()
-        parser.feed(_decode(raw))
-        for image in parser.images:
-            parsed = urlsplit(image)
-            if parsed.scheme or parsed.netloc:
-                notes.append("HTML 中的远程或内嵌图片未加载，需要交互端另行核对。")
-                continue
-            asset = (path.parent / unquote(parsed.path)).resolve()
-            if asset.is_relative_to(path.parent) and asset.is_file() and asset.suffix.lower() in IMAGE_SUFFIXES:
-                require_external(asset)
-                visuals.append(str(asset))
-            else:
-                notes.append("HTML 中有无法安全读取的本地图片，需要补充图片资料。")
-        return "\n".join(parser.parts), visuals, notes
-    if suffix in {".json", ".yaml", ".yml"}:
+        text, visuals = _html(path, raw, assets, images, notes)
+        return text, visuals, notes
+    if suffix in {".har", ".chlsj", ".json", ".yaml", ".yml"}:
         text = _decode(raw)
-        value = json.loads(text) if suffix == ".json" else yaml.safe_load(text)
-        return json.dumps(safe(value), ensure_ascii=False, indent=2), visuals, notes
+        try:
+            value = yaml.safe_load(text) if suffix in {".yaml", ".yml"} else json.loads(text)
+        except (json.JSONDecodeError, yaml.YAMLError):
+            raise QAError("结构化资料格式错误，请检查文件内容。") from None
+        kind = is_capture(value) if suffix in {".har", ".chlsj", ".json"} else None
+        if kind is None and suffix in {".har", ".chlsj"}:
+            raise QAError("抓包文件不是 HAR 或 Charles JSON 会话格式；请在 Charles 中用 File → Export Session 导出 HAR 或 JSON Session。")
+        if kind is None:
+            return json.dumps(safe(value), ensure_ascii=False, indent=2), visuals, notes
+        listing, capture_notes = render(kind, value, safe)
+        listing = str(safe(listing))
+        notes += capture_notes
+        if assets is not None:
+            target = assets.parent / "derived" / f"{sha256(raw).hexdigest()[:20]}-接口清单.md"
+            write_bytes(target, listing.encode("utf-8"))
+            derived.append(str(target))
+            if len(listing) > MAX_TEXT:
+                notes.append("完整接口清单较长，已另存为派生文件。")
+        return listing, visuals, notes
     if suffix in {".csv", ".tsv"}:
         reader = csv.reader(StringIO(_decode(raw)), delimiter="\t" if suffix == ".tsv" else ",")
         header = next(reader, [])
@@ -198,10 +286,26 @@ def _extract(path: Path, raw: bytes) -> tuple[str, list[str], list[str]]:
         return text, visuals, notes
     if suffix in {".md", ".txt", ".text", ".log", ".rst", ".curl", ".feature"}:
         return _decode(raw), visuals, notes
+    if suffix in {".chls", ".chlz"}:
+        raise QAError("Charles 原生会话文件无法直接读取；请在 Charles 中用 File → Export Session 导出 HAR 或 JSON Session。")
     raise QAError("此格式暂不能自动读取，其他资料和任务会继续。")
 
 
-def read_source(path: Path, group: str) -> Source:
+def _tile(source: Source, assets: Path | None) -> None:
+    if assets is None:
+        return
+    for image in source.images:
+        width, height, overview, tiles, note = tile_image(Path(image.path), assets / "tiles")
+        image.width, image.height, image.overview, image.tiles = width, height, overview, tiles
+        if note:
+            source.notes.append(f"图片 {image.index:02d}：{note}。")
+    tiled = [image for image in source.images if image.tiles]
+    if tiled:
+        source.notes.append(f"{len(tiled)} 张大图已切块，阅读时按切块逐张放大核对。")
+
+
+def read_source(path: Path, group: str, assets: Path | None = None) -> Source:
+    """Read one file; `assets` is the project-local directory for exported images."""
     started = perf_counter()
     source = Source(group=group, path=str(path), status="unreadable")
     try:
@@ -221,9 +325,14 @@ def read_source(path: Path, group: str) -> Source:
         if path.suffix.lower() in IMAGE_SUFFIXES:
             source.status = "native"
             source.visuals = [str(path)]
+            source.images = [Visual(index=1, path=str(path), alt=path.stem)]
             source.notes = ["需要交互端使用图片阅读工具；尚未完成语义理解。"]
+            _tile(source, assets)
         else:
-            text, visuals, notes = _extract(path, raw)
+            images: list[Visual] = []
+            derived: list[str] = []
+            text, visuals, notes = _extract(path, raw, assets, images, derived)
+            source.images, source.derived_files = images, derived
             source.text = str(safe(text))[:MAX_TEXT]
             source.visuals, source.notes = visuals, notes
             source.status = "text" if source.text.strip() else "native" if visuals else "unreadable"
@@ -235,6 +344,9 @@ def read_source(path: Path, group: str) -> Source:
                 asset = Path(visual)
                 if asset != path and asset.stat().st_size <= MAX_BYTES:
                     source.digest = sha256((source.digest + sha256(asset.read_bytes()).hexdigest()).encode()).hexdigest()
+            if images:
+                source.notes.insert(0, f"包含 {len(images)} 张图片，已导出为本地文件；提交草稿前需要逐张阅读。")
+                _tile(source, assets)
     except Exception as error:
         source.status = "unreadable"
         message = str(error) if isinstance(error, QAError) else "文件提取失败，请核对格式或通过交互端阅读。"
@@ -279,13 +391,14 @@ def collect_inputs(config: QAConfig) -> tuple[list[Source], list[Question], str]
         if len(paths) > MAX_FILES:
             issues.append(Question(category="inputs", question=f"{GROUP_LABELS[group]}超过 {MAX_FILES} 个文件，本轮只读取前 {MAX_FILES} 个。"))
         for path in paths[:MAX_FILES]:
-            source = read_source(path, group)
+            source = read_source(path, group, config.project_dir / "visuals")
             sources.append(source)
             if source.status == "unreadable":
                 issues.append(Question(category="inputs", question=f"这份资料未能读取：{path.name}", reason="；".join(source.notes)))
     identity = {"paths": {key: str(value) if value else None for key, value in config.inputs.items()}, "files": [
         {"group": source.group, "path": source.path, "digest": source.digest, "size": source.size,
-         "status": source.status, "visuals": source.visuals, "notes": source.notes}
+         "status": source.status, "visuals": source.visuals, "notes": source.notes,
+         "images": [image.model_dump(mode="json") for image in source.images]}
         for source in sources
     ], "issues": [issue.model_dump(mode="json") for issue in issues]}
     fingerprint = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()

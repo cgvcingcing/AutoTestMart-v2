@@ -30,6 +30,19 @@ def qa_project(tmp_path):
     return load_config(project / "qa-agent.yaml")
 
 
+DESIGN_DETAILS = """Simulated design draft.
+
+```gherkin
+Feature: Simulated feature
+  @SCN-SIM-001 @api
+  Scenario: Simulated scenario
+    Given a simulated precondition
+    When the simulated action happens
+    Then the simulated outcome is visible
+```
+"""
+
+
 def begin(config, *modes):
     return start_session(config, [TaskPlan(mode=mode) for mode in modes or (Mode.REVIEW, Mode.DATA, Mode.REPORT)])
 
@@ -40,7 +53,7 @@ def submit(config, mode=Mode.REVIEW, *, summary="Read the simulated material.", 
     source = next(source for source in session.sources if source.group == group)
     draft = Draft(requirement_id=session.requirement_id, round_number=session.round_number,
                   source_fingerprint=session.source_fingerprint, summary=summary,
-                  details="Simulated draft; no real business acceptance.",
+                  details=DESIGN_DETAILS if mode == Mode.DESIGN else "Simulated draft; no real business acceptance.",
                   questions=questions or [], sources=[SourceRef(path=source.path, digest=source.digest)])
     return record_draft(config, mode, draft)
 
@@ -145,7 +158,7 @@ def test_no_material_for_one_task_does_not_block_other_tasks(qa_project):
     assert "需求审阅 · 已整理" in text
     assert "未调用真实接口" in text
     questions = Path(published.review_file).read_text(encoding="utf-8")
-    assert "方法、路径、请求字段和响应样例" in questions
+    assert "Export Session" in questions and "Cookie" in questions
 
 
 def test_pending_tasks_are_skipped_instead_of_passed(qa_project):
@@ -473,7 +486,7 @@ def test_image_requires_explicit_visual_reading_before_draft(qa_project):
     assert source.status == "native"
     draft = Draft(requirement_id=session.requirement_id, round_number=1, source_fingerprint=session.source_fingerprint,
                   summary="A simulated visual draft", sources=[SourceRef(path=source.path, digest=source.digest)])
-    with pytest.raises(QAError, match="还未通过交互端阅读"):
+    with pytest.raises(QAError, match="还未声明逐张阅读"):
         record_draft(config, Mode.REVIEW, draft)
 
 

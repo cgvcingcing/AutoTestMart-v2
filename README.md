@@ -6,11 +6,20 @@
 
 产品约定与实施顺序见 [轻型 QA Agent 产品约定与实施计划](docs/轻型QA-Agent产品约定与实施计划.md)。目前新版已实现资料读取、单需求记录、任务依赖与跳过、分轮结果发布和整份批注回读；真实接口执行、需求知识库和意图式批量造数仍未实现。
 
+2026-11-17 起：
+
+- HTML 内嵌图片（含 doc-to-html 生成的 base64 图片）自动导出，正文中标出位置；大图自动生成缩略图和切块，`qa-agent visuals` 列出要看的文件。带图片的资料，草稿必须声明逐张阅读后才能提交。HTML 只读取 `article`/`main` 正文，跳过侧栏目录和页脚。
+- 接口资料支持 Charles 导出的 HAR（`.har`）和 JSON Session（`.chlsj`）：整理成脱敏的接口清单，只读取、不重放。
+- 测试设计草稿提交时自动检查 Gherkin 语法、`@SCN-*` 唯一性、范围标签和接口细节泄漏，并把场景统计写进任务结果；`qa-agent check-gherkin <file>` 可提前自查。
+- 用户只做两次确认：批注待确认问题（已实现）；确认执行计划（后续 R4，以抓包为请求模板）。
+
 新版从 [qa-agent/SKILL.md](qa-agent/SKILL.md) 开始。用户在仓库外提供资料路径与本次目标，Agent 负责内部命令和草稿。三个路径字段的示例见 `config/templates/qa-agent.paths.example.yaml`，可由新版 `qa-agent` 使用；旧 `autotestmart` CLI 不读取它。
 
-安装 `python3 -m pip install -e '.[documents,excel]'` 后可使用 `qa-agent`。未安装命令时，可从框架仓库运行 `python3 -m bdd_framework.qa.cli`。结果默认写入当前用户的 Downloads；业务资料和记录放在外置项目中。Codex 与 Claude Code 已补充 Skill 发现元数据；ZCode 可读取同一份 Skill 并调用 CLI，三个交互端的实际使用仍需分别验证。
+安装 `python3 -m pip install -e '.[documents,excel]'` 后可使用 `qa-agent`（documents 扩展包含大图切块所需的 Pillow）。未安装命令时，可从框架仓库运行 `python3 -m bdd_framework.qa.cli`。结果默认写入当前用户的 Downloads；业务资料和记录放在外置项目中。Codex 与 Claude Code 已补充 Skill 发现元数据；ZCode 可读取同一份 Skill 并调用 CLI，三个交互端的实际使用仍需分别验证。
 
-## 现有 v2 实现
+## 现有 v2 实现（已冻结）
+
+> 2026-11-17 起冻结：v2 依赖标准 OpenAPI，而实际工作中接口资料主要来自 Charles 抓包。v2 代码和文档保留、测试继续运行，但不再扩展，也不作为默认路线推荐。后续执行能力在新版 qa-agent 中以抓包为输入实现；v2 的脱敏、HTTP 执行和报告组件在复用前逐个用测试确认。
 
 AutoTestMart-v2 是一套由 AI 交互驱动、人工确认关键事实、按 OpenAPI operation 严格追踪的 API BDD 自动化框架。支持 Codex 与 Claude Code 作为交互 AI；门禁状态、资产契约、编译、执行和报告属于独立核心，不写死具体交互 AI，可按需切换。
 

@@ -34,6 +34,18 @@ MODE_LABELS = {
 GROUP_LABELS = {"requirements": "需求资料", "interfaces": "接口资料", "samples": "数据样本"}
 
 
+class Visual(StrictModel):
+    """An image the interactive agent must look at; tiles cover large images."""
+    index: int
+    path: str
+    alt: str = ""
+    near_text: str = ""
+    width: int = 0
+    height: int = 0
+    overview: str = ""
+    tiles: list[str] = Field(default_factory=list)
+
+
 class Source(StrictModel):
     group: Literal["requirements", "interfaces", "samples"]
     path: str
@@ -43,6 +55,8 @@ class Source(StrictModel):
     status: Literal["text", "native", "unreadable"]
     text: str = ""
     visuals: list[str] = Field(default_factory=list)
+    images: list[Visual] = Field(default_factory=list)
+    derived_files: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     duration_ms: float = 0
 
@@ -74,6 +88,7 @@ class Task(StrictModel):
     details: str = ""
     questions: list[Question] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
+    checks: list[str] = Field(default_factory=list)
     origin_round: int = 1
 
 

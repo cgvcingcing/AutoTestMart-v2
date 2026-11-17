@@ -10,6 +10,7 @@ import click
 from pydantic import ValidationError
 
 from bdd_framework.config.workspace import WorkspaceConfigError
+from bdd_framework.qa.checks import check_gherkin
 from bdd_framework.qa.config import QAError, load_config, require_external
 from bdd_framework.qa.models import Draft, MODE_LABELS, Mode, Session, TaskPlan
 from bdd_framework.qa.service import (
@@ -144,6 +145,54 @@ def feedback_command(feedback_file: Path | None, note: str | None, mode: tuple[s
 @_with_config
 def stop_command(reason: str, json_output: bool, config) -> None:
     _emit(stop_session(config, reason), json_output)
+
+
+@main.command("visuals")
+@click.option("--json-output", is_flag=True)
+@_with_config
+def visuals_command(json_output: bool, config) -> None:
+    """List every image the agent must read before drafting, with tiles for large ones."""
+    session = current_session(config)
+    items = [{"source": source.path, "status": source.status, "images": [image.model_dump(mode="json") for image in source.images],
+              "visuals": source.visuals} for source in session.sources if source.visuals]
+    if json_output:
+        click.echo(json.dumps(items, ensure_ascii=False, indent=2))
+        return
+    if not items:
+        click.echo("本轮资料没有需要看图的内容。")
+    for item in items:
+        click.echo(f"{Path(item['source']).name}：{len(item['images']) or len(item['visuals'])} 张")
+        for image in item["images"]:
+            size = f"{image['width']}×{image['height']}" if image["width"] else "尺寸未知"
+            click.echo(f"  [图片 {image['index']:02d}] {image['alt'] or '无替代文字'} · {size}")
+            click.echo(f"    文件：{image['path']}")
+            if image["tiles"]:
+                click.echo(f"    缩略图：{image['overview']}")
+                click.echo(f"    切块 {len(image['tiles'])} 张：")
+                for tile in image["tiles"]:
+                    click.echo(f"      {tile}")
+        if not item["images"]:
+            for visual in item["visuals"]:
+                click.echo(f"  {visual}（需要直接打开阅读图片或扫描页）")
+
+
+@main.command("check-gherkin")
+@click.argument("file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+def check_gherkin_command(file: Path) -> None:
+    """Check ```gherkin blocks in a Markdown or draft JSON file before recording."""
+    try:
+        path = file.expanduser().resolve()
+        require_external(path)
+        if path.stat().st_size > 1_000_000:
+            raise QAError("文件过大，请按本轮任务拆分。")
+        text = path.read_text(encoding="utf-8-sig")
+        if path.suffix.lower() == ".json":
+            value = json.loads(text)
+            text = value.get("details", "") if isinstance(value, dict) else ""
+        for line in check_gherkin(text):
+            click.echo(line)
+    except (QAError, UnicodeError, json.JSONDecodeError) as error:
+        raise click.ClickException(str(error) if isinstance(error, QAError) else "文件不是有效的 UTF-8 文本或 JSON。") from None
 
 
 @main.command("draft-schema")

@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from bdd_framework.infrastructure.files import atomic_write_text
 from bdd_framework.infrastructure.workspace_lock import directory_lock
+from bdd_framework.qa.checks import check_gherkin
 from bdd_framework.qa.config import QAConfig, QAError, require_external
 from bdd_framework.qa.inputs import collect_inputs, safe
 from bdd_framework.qa.models import (
@@ -29,7 +30,7 @@ from bdd_framework.qa.models import (
 REQUIRED_GROUPS = {Mode.REVIEW: "requirements", Mode.DESIGN: "requirements", Mode.DATA: "samples", Mode.API: "interfaces"}
 MATERIALS = {
     "requirements": ["同一个需求的方案正文或原型截图，覆盖本次操作流程、字段规则、成功与异常表现。"],
-    "interfaces": ["本次功能涉及的接口说明、OpenAPI 或保存为文本的 curl；保留方法、路径、请求字段和响应样例，去掉鉴权值。"],
+    "interfaces": ["本次功能涉及的 Charles 抓包导出（File → Export Session，选 HAR 或 JSON Session）、接口说明或保存为文本的 curl；工具会脱敏鉴权头和 Cookie。"],
     "samples": ["本次功能使用的脱敏样本，保留字段名、值类型、编号间的关联；注明哪些是测试环境可用的实体编号。"],
 }
 
@@ -214,15 +215,18 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
                 source = next((item for item in session.sources if item.path == reference.path and item.digest == reference.digest), None)
                 if source is None or source.status == "unreadable":
                     raise QAError("草稿引用了未读取或版本不一致的资料。")
-                if source.status == "native" and not reference.visuals_reviewed:
-                    raise QAError("图片或扫描文档还未通过交互端阅读，不能只凭文件名提交分析。")
+                if source.visuals and not reference.visuals_reviewed:
+                    count = len(source.images) or len(source.visuals)
+                    raise QAError(f"{Path(source.path).name} 含 {count} 张图片或扫描页，还未声明逐张阅读（visuals_reviewed）；不能只凭文字提交分析。")
             group = REQUIRED_GROUPS.get(mode)
             if group and not any(source.group == group and source.path in {reference.path for reference in draft.sources} for source in session.sources):
                 raise QAError(f"这项草稿需要引用本轮的{GROUP_LABELS[group]}。")
             if mode == Mode.ANALYSIS:
                 raise QAError("新版尚未接入正式运行证据，当前不能记录已完成的失败分析。")
         sanitized = Draft.model_validate(safe(draft.model_dump(mode="json")))
+        checks = check_gherkin(sanitized.details) if mode == Mode.DESIGN and sanitized.status == "drafted" else []
         changed = (task.status, task.summary, task.details, task.questions, task.sources) != (sanitized.status, sanitized.summary, sanitized.details, sanitized.questions, sanitized.sources)
+        task.checks = checks
         task.status, task.summary, task.details = sanitized.status, sanitized.summary, sanitized.details
         task.questions, task.sources, task.origin_round = sanitized.questions, sanitized.sources, session.round_number
         if changed:
@@ -236,7 +240,7 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
                 if item.mode != mode and item.mode in affected:
                     item.status = "pending" if task.status == "drafted" else "skipped"
                     item.summary = "依赖的草稿发生变化，需要重新整理。"
-                    item.details, item.questions, item.sources = "", [], []
+                    item.details, item.questions, item.sources, item.checks = "", [], [], []
         _save(config, session)
         return session
 
@@ -292,14 +296,22 @@ def _documents(session: Session) -> tuple[str, str]:
         result += [f"## {MODE_LABELS[task.mode]} · {label}", "", task.summary, ""]
         if task.origin_round != session.round_number:
             result += [f"沿用第 {task.origin_round} 版，引用的资料没有变化。", ""]
+        if task.checks:
+            result += ["工具检查：", ""] + [f"- {check}" for check in task.checks] + [""]
         if task.details:
             result += [task.details, ""]
         if task.sources:
             result += ["阅读依据：", ""] + [f"- {Path(reference.path).name}" for reference in task.sources] + [""]
     result += ["## 资料读取情况", ""]
+    reviewed = {reference.path for task in session.tasks if task.status == "drafted" for reference in task.sources if reference.visuals_reviewed}
     for source in session.sources:
         label = {"text": "已提取文字", "native": "需要交互端阅读图片或文档", "unreadable": "未能读取"}[source.status]
-        result.append(f"- {GROUP_LABELS[source.group]} / {Path(source.path).name}：{label}。" + "；".join(source.notes))
+        line = f"- {GROUP_LABELS[source.group]} / {Path(source.path).name}：{label}。"
+        if source.visuals:
+            count = len(source.images) or len(source.visuals)
+            line += f"图片 {count} 张，" + ("草稿已声明逐张阅读。" if source.path in reviewed else "尚未有草稿声明阅读。")
+        notes = list(dict.fromkeys(note for note in source.notes if not note.startswith("包含 ")))
+        result.append(line + "；".join(notes))
     result += ["", "提取文字、记录草稿和用户批注都不代表业务验收通过，也不授予接口写操作权限。", ""]
     review = [f"# 待确认问题 · {heading}", "", f"<!-- qa-feedback:{session.session_id}:{session.round_number} -->", "", "请直接在问题下批注，或改写任何段落；新增问题也可以。不需要固定语法。", ""]
     questions = session.input_issues + [question for task in session.tasks for question in task.questions]
