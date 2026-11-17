@@ -20,7 +20,14 @@ _HELD: dict[Path, tuple[int, int]] = {}
 @contextmanager
 def workspace_lock(workspace: WorkspaceConfig, operation: str) -> Iterator[None]:
     """Allow one mutating orchestration operation per workspace across processes."""
-    path = workspace.orchestration_dir() / ".orchestration.lock"
+    with directory_lock(workspace.orchestration_dir(), operation):
+        yield
+
+
+@contextmanager
+def directory_lock(directory: Path, operation: str) -> Iterator[None]:
+    """Serialize persistent changes without requiring a legacy workspace config."""
+    path = directory / ".orchestration.lock"
     owner = get_ident()
     with _GUARD:
         held = _HELD.get(path)

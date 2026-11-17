@@ -14,10 +14,11 @@
 
 ## Skill 路由
 
-- 用户要求从需求材料或 OpenAPI 出发，完成需求澄清、测试设计、接口匹配、数据准备、接口自动化执行、失败分析或报告汇总时，必须先完整读取 `autotestmart-ai-orchestrator/SKILL.md`，并遵循其中的工作流与门禁。
+- 用户使用新版简易路径配置、整理资料与草稿、集中交付问题或从批注继续时，必须完整读取 `qa-agent/SKILL.md`。当前新版只支持资料与草稿循环，不调用真实接口，也不以批注替代执行授权。
+- 用户明确使用现有 v2 正式接口闭环，从需求材料或 OpenAPI 出发完成需求澄清、测试设计、接口匹配、数据准备、接口自动化执行、失败分析或报告汇总时，必须先完整读取 `autotestmart-ai-orchestrator/SKILL.md`，并遵循其中的工作流与门禁。
 - 用户要求分析需求、选择测试设计方法、生成或补充 BDD/Gherkin、评审测试用例或检查需求覆盖时，必须完整读取 `testcase-bdd-sdd-skill/SKILL.md`。
 - 全链路任务先使用 `$autotestmart-ai-orchestrator`；编排 Skill 再按其启动协议加载 `$testcase-bdd-sdd`。
-- 仓库内两个 Skill 目录仅用于 Claude Code 指令发现与框架维护，不得作为正式业务输入或输出目录。
+- 仓库内 Skill 目录仅用于 Claude Code 指令发现与框架维护，不得作为正式业务输入或输出目录。
 
 ## AI 编排与人工门禁
 

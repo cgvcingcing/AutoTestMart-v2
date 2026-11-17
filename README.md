@@ -1,5 +1,17 @@
 # AutoTestMart-v2
 
+## 新版产品方向
+
+2026-09-30 已确认按轻型 Test/QA Agent 重做：通过 Claude Code、Codex、ZCode 等交互端接收任务，支持需求审阅、测试设计、意图式造数、接口执行、失败分析和报告。一个需求内可以组合多个任务，结果按轮交付，用户批注后继续修订；缺少资料的任务不阻塞无依赖的其他任务。
+
+产品约定与实施顺序见 [轻型 QA Agent 产品约定与实施计划](docs/轻型QA-Agent产品约定与实施计划.md)。目前新版已实现资料读取、单需求记录、任务依赖与跳过、分轮结果发布和整份批注回读；真实接口执行、需求知识库和意图式批量造数仍未实现。
+
+新版从 [qa-agent/SKILL.md](qa-agent/SKILL.md) 开始。用户在仓库外提供资料路径与本次目标，Agent 负责内部命令和草稿。三个路径字段的示例见 `config/templates/qa-agent.paths.example.yaml`，可由新版 `qa-agent` 使用；旧 `autotestmart` CLI 不读取它。
+
+安装 `python3 -m pip install -e '.[documents,excel]'` 后可使用 `qa-agent`。未安装命令时，可从框架仓库运行 `python3 -m bdd_framework.qa.cli`。结果默认写入当前用户的 Downloads；业务资料和记录放在外置项目中。Codex 与 Claude Code 已补充 Skill 发现元数据；ZCode 可读取同一份 Skill 并调用 CLI，三个交互端的实际使用仍需分别验证。
+
+## 现有 v2 实现
+
 AutoTestMart-v2 是一套由 AI 交互驱动、人工确认关键事实、按 OpenAPI operation 严格追踪的 API BDD 自动化框架。支持 Codex 与 Claude Code 作为交互 AI；门禁状态、资产契约、编译、执行和报告属于独立核心，不写死具体交互 AI，可按需切换。
 
 ## 架构
