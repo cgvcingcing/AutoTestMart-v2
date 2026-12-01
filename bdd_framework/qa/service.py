@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from difflib import unified_diff
+import errno
 from hashlib import sha256
 import json
 import os
@@ -66,8 +67,37 @@ def _read_json(path: Path) -> object:
         raise QAError("项目记录无法读取；原文件已保留，请检查后再继续。") from None
 
 
-def current_session(config: QAConfig) -> Session:
-    """Read persisted state without creating directories or collecting materials."""
+def _same_config_identity(session: Session, config: QAConfig) -> bool:
+    if session.config_path == str(config.path):
+        return True
+    recorded = Path(session.config_path)
+    return recorded.name == config.path.name
+
+
+def _path_token(raw: str | Path | None, root: Path) -> str | None:
+    if raw is None:
+        return None
+    target = Path(raw)
+    try:
+        relative = target.relative_to(root)
+        return "rel:" + relative.as_posix()
+    except ValueError:
+        return "abs:" + str(target)
+
+
+def _paths_compatible(config: QAConfig, session: Session) -> bool:
+    """Allow supplementing previously empty input groups and moving the project directory."""
+    old_root = Path(session.config_path).parent
+    new_root = config.path.parent
+    for group in ("requirements", "interfaces", "samples"):
+        old_token = _path_token(session.input_paths.get(group), old_root)
+        new_token = _path_token(config.inputs.get(group), new_root)
+        if old_token is not None and new_token != old_token:
+            return False
+    return True
+
+
+def _load_pointer_session(config: QAConfig) -> Session:
     pointer = _child(config.project_dir, "current-requirement.json")
     if not pointer.exists():
         raise QAError("这个项目还没有任务，请先开始一轮资料整理。")
@@ -78,7 +108,15 @@ def current_session(config: QAConfig) -> Session:
         session = Session.model_validate(_read_json(_state_file(config, identity["requirement_id"])))
     except ValidationError:
         raise QAError("当前任务记录不符合要求；原文件已保留，请检查后再继续。") from None
-    if session.requirement_id != identity["requirement_id"] or session.config_path != str(config.path):
+    if session.requirement_id != identity["requirement_id"]:
+        raise QAError("这个目录已有其他配置的任务，不能混用同一份项目记录。")
+    return session
+
+
+def current_session(config: QAConfig) -> Session:
+    """Read persisted state without creating directories or collecting materials."""
+    session = _load_pointer_session(config)
+    if not _same_config_identity(session, config):
         raise QAError("这个目录已有其他配置的任务，不能混用同一份项目记录。")
     return session
 
@@ -86,6 +124,15 @@ def current_session(config: QAConfig) -> Session:
 def _save(config: QAConfig, session: Session) -> None:
     session.updated_at = now()
     atomic_write_text(_state_file(config, session.requirement_id), _json(session.model_dump(mode="json")))
+
+
+def _expand_dependents(items: list[Task] | list[TaskPlan], seeds: set[Mode]) -> set[Mode]:
+    affected = set(seeds)
+    while True:
+        expanded = affected | {item.mode for item in items if set(item.depends_on) & affected}
+        if expanded == affected:
+            return affected
+        affected = expanded
 
 
 def _order(plans: list[TaskPlan]) -> list[TaskPlan]:
@@ -141,21 +188,23 @@ def start_session(config: QAConfig, plans: list[TaskPlan], *, title: str | None 
     with directory_lock(config.project_dir, "qa-start"):
         pointer = _child(config.project_dir, "current-requirement.json")
         if pointer.exists():
-            previous = current_session(config)
+            previous = _load_pointer_session(config)
             if previous.phase != "stopped":
-                if previous.requirement_key != config.requirement_key:
+                if not _same_config_identity(previous, config):
+                    raise QAError("这个目录已有其他配置的任务，不能混用同一份项目记录。")
+                if not _paths_compatible(config, previous):
                     raise QAError("已有一个当前需求。切换资料前请明确结束当前需求，已有版本会保留。")
-                if [(task.mode, task.depends_on) for task in previous.tasks] != [(plan.mode, plan.depends_on) for plan in ordered]:
+                previous_spec = {task.mode: set(task.depends_on) for task in previous.tasks}
+                new_spec = {plan.mode: set(plan.depends_on) for plan in ordered}
+                if previous_spec != new_spec:
                     _working(previous)
                     _unchanged(config, previous)
                     existing = {task.mode: task for task in previous.tasks}
                     prepared = _prepare_tasks(ordered, previous.sources, previous.round_number)
-                    changed_modes = {plan.mode for plan in ordered if plan.mode not in existing or plan.depends_on != existing[plan.mode].depends_on}
-                    while True:
-                        expanded = changed_modes | {plan.mode for plan in ordered if set(plan.depends_on) & changed_modes}
-                        if expanded == changed_modes:
-                            break
-                        changed_modes = expanded
+                    changed_modes = _expand_dependents(
+                        ordered,
+                        {plan.mode for plan in ordered if plan.mode not in existing or set(plan.depends_on) != set(existing[plan.mode].depends_on)},
+                    )
                     previous.tasks = [task if task.mode in changed_modes else existing[task.mode] for task in prepared]
                     previous.changes.append("本轮任务已按当前目标调整：" + "、".join(MODE_LABELS[task.mode] for task in previous.tasks) + "。")
                     _save(config, previous)
@@ -186,7 +235,7 @@ def _working(session: Session) -> None:
 
 
 def _check_paths(config: QAConfig, session: Session) -> None:
-    if config.requirement_key != session.requirement_key:
+    if not _paths_compatible(config, session):
         raise QAError("需求资料根路径已改变，请先结束当前需求，避免把不同需求合并。")
 
 
@@ -219,8 +268,15 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
                     count = len(source.images) or len(source.visuals)
                     raise QAError(f"{Path(source.path).name} 含 {count} 张图片或扫描页，还未声明逐张阅读（visuals_reviewed）；不能只凭文字提交分析。")
             group = REQUIRED_GROUPS.get(mode)
-            if group and not any(source.group == group and source.path in {reference.path for reference in draft.sources} for source in session.sources):
-                raise QAError(f"这项草稿需要引用本轮的{GROUP_LABELS[group]}。")
+            if group:
+                referenced_paths = {reference.path for reference in draft.sources}
+                if not any(source.group == group and source.path in referenced_paths for source in session.sources):
+                    raise QAError(f"这项草稿需要引用本轮的{GROUP_LABELS[group]}。")
+                reviewed_paths = {reference.path for reference in draft.sources if reference.visuals_reviewed}
+                for source in session.sources:
+                    if source.group == group and source.status != "unreadable" and source.visuals and source.path not in reviewed_paths:
+                        count = len(source.images) or len(source.visuals)
+                        raise QAError(f"{Path(source.path).name} 含 {count} 张图片或扫描页，还未声明逐张阅读（visuals_reviewed）；不能只凭文字提交分析。")
             if mode == Mode.ANALYSIS:
                 raise QAError("新版尚未接入正式运行证据，当前不能记录已完成的失败分析。")
         sanitized = Draft.model_validate(safe(draft.model_dump(mode="json")))
@@ -230,17 +286,26 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
         task.status, task.summary, task.details = sanitized.status, sanitized.summary, sanitized.details
         task.questions, task.sources, task.origin_round = sanitized.questions, sanitized.sources, session.round_number
         if changed:
-            affected = {mode}
-            while True:
-                expanded = affected | {item.mode for item in session.tasks if set(item.depends_on) & affected}
-                if expanded == affected:
-                    break
-                affected = expanded
+            affected = _expand_dependents(session.tasks, {mode})
+            prepared = {
+                item.mode: item
+                for item in _prepare_tasks(
+                    [TaskPlan(mode=item.mode, depends_on=item.depends_on) for item in session.tasks],
+                    session.sources,
+                    session.round_number,
+                )
+            }
             for item in session.tasks:
                 if item.mode != mode and item.mode in affected:
-                    item.status = "pending" if task.status == "drafted" else "skipped"
-                    item.summary = "依赖的草稿发生变化，需要重新整理。"
-                    item.details, item.questions, item.sources, item.checks = "", [], [], []
+                    required_group = REQUIRED_GROUPS.get(item.mode)
+                    if (required_group and not _available(session.sources, required_group)) or item.mode == Mode.ANALYSIS:
+                        fresh = prepared[item.mode]
+                        item.status, item.summary = fresh.status, fresh.summary
+                        item.details, item.questions, item.sources, item.checks = "", fresh.questions, [], []
+                    else:
+                        item.status = "pending" if task.status == "drafted" else "skipped"
+                        item.summary = "依赖的草稿发生变化，需要重新整理。"
+                        item.details, item.questions, item.sources, item.checks = "", [], [], []
         _save(config, session)
         return session
 
@@ -249,24 +314,44 @@ def _refresh(config: QAConfig, session: Session, affected: set[Mode]) -> Session
     _check_paths(config, session)
     started = perf_counter()
     sources, issues, fingerprint = collect_inputs(config)
-    old_files = {(source.group, source.path): (source.digest, source.status, source.visuals, source.notes) for source in session.sources}
-    new_files = {(source.group, source.path): (source.digest, source.status, source.visuals, source.notes) for source in sources}
+    old_root = Path(session.config_path).parent
+    new_root = config.path.parent
+    old_files = {
+        (source.group, _path_token(source.path, old_root)): (source.digest, source.status, source.notes)
+        for source in session.sources
+    }
+    new_files = {
+        (source.group, _path_token(source.path, new_root)): (source.digest, source.status, source.notes)
+        for source in sources
+    }
     changed_groups = {key[0] for key in old_files.keys() | new_files.keys() if old_files.get(key) != new_files.get(key)}
-    changed_groups |= {group for group, path in config.inputs.items() if session.input_paths.get(group) != (str(path) if path else None)}
+    changed_groups |= {
+        group for group, path in config.inputs.items()
+        if _path_token(session.input_paths.get(group), old_root) != _path_token(path, new_root)
+    }
     affected |= {task.mode for task in session.tasks if REQUIRED_GROUPS.get(task.mode) in changed_groups}
     affected |= {task.mode for task in session.tasks if any(
-        old_files.get((source.group, reference.path)) != new_files.get((source.group, reference.path))
+        old_files.get((source.group, _path_token(reference.path, old_root))) != new_files.get((source.group, _path_token(reference.path, old_root)))
         for reference in task.sources for source in session.sources if source.path == reference.path
     )}
-    while True:
-        expanded = affected | {task.mode for task in session.tasks if set(task.depends_on) & affected}
-        if expanded == affected:
-            break
-        affected = expanded
+    affected = _expand_dependents(session.tasks, affected)
     plans = [TaskPlan(mode=task.mode, depends_on=task.depends_on) for task in session.tasks]
     prepared = _prepare_tasks(plans, sources, session.round_number)
     previous = {task.mode: task for task in session.tasks}
-    session.tasks = [task if task.mode in affected or task.mode == Mode.REPORT else previous[task.mode] for task in prepared]
+    reset_report = Mode.REPORT in affected or bool(changed_groups)
+    session.tasks = [
+        task if (task.mode in affected or (task.mode == Mode.REPORT and reset_report)) else previous[task.mode]
+        for task in prepared
+    ]
+    if old_root != new_root:
+        new_path_by_token = {_path_token(source.path, new_root): source.path for source in sources}
+        for task in session.tasks:
+            for reference in task.sources:
+                token = _path_token(reference.path, old_root)
+                if token in new_path_by_token:
+                    reference.path = new_path_by_token[token]
+    session.config_path = str(config.path)
+    session.requirement_key = config.requirement_key
     session.sources, session.input_issues, session.source_fingerprint = sources, issues, fingerprint
     session.input_paths = {key: str(value) if value else None for key, value in config.inputs.items()}
     if changed_groups:
@@ -347,8 +432,9 @@ def _export_new(path: Path, content: str) -> None:
     if path.is_symlink():
         raise QAError("结果路径是文件链接，请选择普通文件路径。")
     path.parent.mkdir(parents=True, exist_ok=True)
+    expected = content.encode("utf-8")
     if path.exists():
-        if path.read_bytes() == content.encode("utf-8"):
+        if path.read_bytes() == expected:
             return
         raise QAError("同名结果文件已有其他内容，已保留原文件；请移开同名文件后重试发布。")
     temporary: Path | None = None
@@ -361,8 +447,17 @@ def _export_new(path: Path, content: str) -> None:
         try:
             os.link(temporary, path)
         except FileExistsError:
-            if path.is_symlink() or path.read_bytes() != content.encode("utf-8"):
+            if path.is_symlink() or path.read_bytes() != expected:
                 raise QAError("发布时发现同名文件，已保留原文件，请检查后重试。") from None
+        except OSError as error:
+            if error.errno not in {errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP}:
+                raise
+            if path.exists():
+                if path.is_symlink() or path.read_bytes() != expected:
+                    raise QAError("发布时发现同名文件，已保留原文件，请检查后重试。") from None
+            else:
+                os.replace(temporary, path)
+                temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -403,8 +498,12 @@ def publish_round(config: QAConfig) -> Session:
                 finally:
                     if staging.exists():
                         shutil.rmtree(staging)
-            elif (round_dir / "result.md").read_text(encoding="utf-8") != result or (round_dir / "questions.md").read_text(encoding="utf-8") != review:
-                raise QAError("这一版已存在不同的发布记录，原记录已保留，请检查后继续。")
+            elif (round_dir / "state.json").exists():
+                if (round_dir / "result.md").read_text(encoding="utf-8") != result or (round_dir / "questions.md").read_text(encoding="utf-8") != review:
+                    raise QAError("这一版已存在不同的发布记录，原记录已保留，请检查后继续。")
+            else:
+                atomic_write_text(_child(round_dir, "result.md"), result)
+                atomic_write_text(_child(round_dir, "questions.md"), review)
             session.phase = "publishing"
             _save(config, session)
         result = _child(round_dir, "result.md").read_text(encoding="utf-8")
@@ -436,7 +535,14 @@ def receive_feedback(config: QAConfig, *, path: Path | None = None, note: str | 
             text, feedback_path = note, "conversation"
             difference = "对话批注：\n" + note
         else:
-            feedback_file = (path or Path(session.review_file)).expanduser().resolve()
+            default_review = Path(session.review_file)
+            if path is None and not default_review.exists():
+                old_root = Path(session.config_path).parent
+                try:
+                    default_review = config.path.parent / default_review.relative_to(old_root)
+                except ValueError:
+                    pass
+            feedback_file = (path or default_review).expanduser().resolve()
             require_external(feedback_file)
             try:
                 if feedback_file.stat().st_size > 1_000_000:

@@ -90,7 +90,7 @@ Feature: 订单金额校验
 - “执行 API 用例”或“响应符合 OpenAPI operation”之类的通用步骤；
 - 密钥、真实账号或环境特定数据。
 
-这些内容只能在人工确认具备完整 operation identity 的 v2 Binding 后编译生成。
+这些技术细节放在接口检查或后续执行计划阶段处理，不写进设计态 Gherkin。
 
 ## 评审清单
 

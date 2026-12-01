@@ -242,3 +242,147 @@ def test_design_draft_records_check_summary_and_cli_checks_files(project, tmp_pa
     assert result.exit_code != 0 and "重复" in result.output
     listing = CliRunner().invoke(main, ["--config", str(project / "qa-agent.yaml"), "visuals"])
     assert listing.exit_code == 0 and "没有需要看图" in listing.output
+
+
+def test_har_redacts_json_multipart_xml_matrix_params_and_non_whitelist_headers(project):
+    capture = project / "api" / "sensitive.har"
+    multipart_body = (
+        "--boundary123\r\n"
+        'Content-Disposition: form-data; name="pwd"\r\n\r\n'
+        "mp-pwd-secret\r\n"
+        "--boundary123\r\n"
+        'Content-Disposition: form-data; name="note"\r\n\r\n'
+        "visible-note\r\n"
+        "--boundary123--\r\n"
+    )
+    xml_body = '<req accessKey="xml-ak-secret"><sign>xml-sign-secret</sign><orderId>42</orderId></req>'
+    capture.write_text(json.dumps(har([
+        har_entry(
+            "POST", "https://simulated.invalid/v5/order/12/detail;jsessionid=path-jsess-secret?ticket=q-ticket",
+            body=json.dumps({
+                "sign": "j-sign", "ticket": "j-ticket", "jwt": "j-jwt", "credential": "j-cred",
+                "sessionKey": "j-skey", "authCode": "j-acode", "pwd": "j-pwd", "accessKey": "j-ak",
+                "privateKey": "j-pk", "appKey": "j-appk", "signInDays": 5, "authorName": "李四",
+            }),
+            response=json.dumps({"code": 0, "data": {"sign": "resp-sign", "ok": True}}),
+            headers=[
+                {"name": "Content-Type", "value": "application/json"},
+                {"name": "Accept", "value": "application/json"},
+                {"name": "Referer", "value": "https://portal.invalid/page?ticket=ST-ref-secret"},
+                {"name": "X-Access-Key", "value": "hdr-ak-secret"},
+                {"name": "X-Custom-SSO", "value": "hdr-sso-secret"},
+            ],
+        ),
+        {
+            "request": {
+                "method": "POST", "url": "https://simulated.invalid/v5/upload", "headers": [], "queryString": [],
+                "postData": {"mimeType": "multipart/form-data; boundary=boundary123", "text": multipart_body},
+            },
+            "response": {"status": 200, "headers": [], "content": {"mimeType": "application/xml", "text": xml_body}},
+        },
+        har_entry("GET", "https://simulated.invalid/v5/order/-/summary"),
+        None,
+        {"request": "broken-entry"},
+    ])), encoding="utf-8")
+
+    source = read_source(capture, "interfaces", project / ".qa-agent" / "visuals")
+    assert source.status == "text"
+    assert "POST /v5/order/{id}/detail" in source.text
+    assert "GET /v5/order/-/summary" in source.text
+    assert "  - Content-Type: application/json" in source.text
+    assert "  - Accept: application/json" in source.text
+    assert "  - Referer: ***REDACTED***" in source.text
+    assert "  - X-Custom-SSO: ***REDACTED***" in source.text
+    assert '"signInDays": 5' in source.text and '"authorName": "李四"' in source.text
+    assert "visible-note" in source.text and "<orderId>42</orderId>" in source.text
+    assert any("跳过了 2 条格式异常" in note for note in source.notes)
+    for secret in (
+        "path-jsess-secret", "q-ticket", "j-sign", "j-ticket", "j-jwt", "j-cred", "j-skey", "j-acode",
+        "j-pwd", "j-ak", "j-pk", "j-appk", "resp-sign", "ST-ref-secret", "hdr-ak-secret",
+        "hdr-sso-secret", "mp-pwd-secret", "xml-ak-secret", "xml-sign-secret",
+    ):
+        assert secret not in source.text
+
+
+def test_gbk_capture_body_and_local_html_image_export(project):
+    gbk_bytes = '{"msg": "中文成功"}'.encode("gb18030")
+    capture = project / "api" / "gbk.har"
+    capture.write_text(json.dumps(har([{
+        "request": {"method": "GET", "url": "https://simulated.invalid/v1/gbk", "headers": [], "queryString": []},
+        "response": {
+            "status": 200, "headers": [],
+            "content": {"mimeType": "application/json; charset=gb18030", "encoding": "base64", "text": base64.b64encode(gbk_bytes).decode()},
+        },
+    }])), encoding="utf-8")
+    source = read_source(capture, "interfaces")
+    assert "中文成功" in source.text
+
+    local_img = project / "materials" / "local.png"
+    local_img.write_bytes(PNG)
+    page = project / "materials" / "with-local.html"
+    page.write_text('<article><p>本地图</p><img src="local.png" alt="局部图"></article>', encoding="utf-8")
+    assets = project / ".qa-agent" / "visuals"
+    html_source = read_source(page, "requirements", assets)
+    assert len(html_source.visuals) == 1
+    assert Path(html_source.visuals[0]).is_relative_to(assets)
+
+
+def test_transparent_and_sparse_large_images_tile_safely(project):
+    Image = pytest.importorskip("PIL.Image")
+    transparent = Image.new("RGBA", (800, 2200), (0, 0, 0, 0))
+    for y in range(100, 400):
+        for x in range(100, 500):
+            transparent.putpixel((x, y), (20, 20, 20, 255))
+    buf = BytesIO()
+    transparent.save(buf, "PNG")
+    img_path = project / "materials" / "transparent.png"
+    img_path.write_bytes(buf.getvalue())
+    source = read_source(img_path, "requirements", project / ".qa-agent" / "visuals")
+    overview = Image.open(source.images[0].overview)
+    assert overview.getpixel((0, 0)) == (255, 255, 255)
+
+    sparse = Image.new("RGB", (800, 2200), "white")
+    sparse.putpixel((10, 10), (0, 0, 0))
+    sparse_path = project / "materials" / "sparse.png"
+    sparse.save(sparse_path, "PNG")
+    sparse_source = read_source(sparse_path, "requirements", project / ".qa-agent" / "visuals")
+    assert len(sparse_source.images[0].tiles) >= 2
+    assert any("稀疏" in note for note in sparse_source.notes)
+
+
+def test_gherkin_check_handles_docstring_tilde_fence_leaks_and_null_json(tmp_path):
+    with_docstring = '''~~~gherkin
+Feature: 含文档字符串的场景
+  @SCN-DOC-001 @api
+  Scenario: 正常提交文本说明
+    Given 业务规则说明如下
+      ```
+      满 100 减 10
+      ```
+    Then 保存成功
+
+  @SCN-DOC-002 @api
+  Scenario: 第二个场景也会被检查
+    Given 条件
+    Then 结果
+~~~'''
+    assert "2 个场景" in check_gherkin(with_docstring)[0]
+
+    broken_after_docstring = with_docstring.replace("@SCN-DOC-002", "@SCN-DOC-001")
+    with pytest.raises(QAError, match="重复"):
+        check_gherkin(broken_after_docstring)
+
+    for bad, expected in (
+        ("```gherkin\nFeature: 空特性\n```", "没有场景"),
+        (GOOD.replace("When 用户操作", "When 调用/api/coupon/query接口"), "接口路径"),
+        (GOOD.replace("When 用户操作", "When post /order/settle"), "HTTP 方法与路径"),
+        (GOOD.replace("Then 看到结果", "Then 校验 $['data']"), "JSONPath"),
+        (GOOD.replace("Then 看到结果", "Then 记录 operation_id"), "operationId"),
+    ):
+        with pytest.raises(QAError, match=expected):
+            check_gherkin(bad)
+
+    null_json = tmp_path / "null-details.json"
+    null_json.write_text(json.dumps({"details": None}), encoding="utf-8")
+    result = CliRunner().invoke(main, ["check-gherkin", str(null_json)])
+    assert result.exit_code != 0 and "details" in result.output and "Traceback" not in result.output

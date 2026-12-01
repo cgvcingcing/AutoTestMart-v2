@@ -6,10 +6,9 @@ import base64
 import binascii
 from hashlib import sha256
 from io import BytesIO
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
+from bdd_framework.infrastructure.files import atomic_write_bytes
 from bdd_framework.qa.config import require_external
 
 
@@ -37,19 +36,7 @@ def write_bytes(path: Path, content: bytes) -> None:
     if path.exists():
         return
     require_external(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
-            temporary = Path(file.name)
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temporary, path)
-        temporary = None
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_write_bytes(path, content)
 
 
 def decode_data_uri(uri: str) -> tuple[bytes | None, str]:
@@ -71,15 +58,25 @@ def decode_data_uri(uri: str) -> tuple[bytes | None, str]:
     return raw, ""
 
 
-def export_image(raw: bytes, directory: Path) -> Path:
+def export_image(raw: bytes, directory: Path, *, fallback_ext: str = "png") -> Path:
     digest = sha256(raw).hexdigest()[:20]
-    target = directory / f"{digest}.{image_kind(raw) or 'png'}"
+    ext = image_kind(raw) or fallback_ext.lstrip(".").lower() or "png"
+    target = directory / f"{digest}.{ext}"
     write_bytes(target, raw)
     return target
 
 
+def _flatten_rgb(image, Image):
+    """Composite transparent images onto white instead of turning them black."""
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        rgba = image.convert("RGBA")
+        background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        return Image.alpha_composite(background, rgba).convert("RGB")
+    return image.convert("RGB")
+
+
 def tile_image(path: Path, directory: Path) -> tuple[int, int, str, list[str], str]:
-    """Return width, height, overview, tiles and a note; blank tiles are skipped."""
+    """Return width, height, overview, tiles and a note; blank tiles are skipped unless all are sparse."""
     try:
         from PIL import Image, ImageStat
     except ImportError:
@@ -92,27 +89,41 @@ def tile_image(path: Path, directory: Path) -> tuple[int, int, str, list[str], s
             if max(width, height) <= TILE_THRESHOLD:
                 return width, height, "", [], ""
             image.load()
+            flattened = _flatten_rgb(image, Image)
             digest = sha256(path.read_bytes()).hexdigest()[:20]
             scale = OVERVIEW / max(width, height)
             overview_path = directory / f"{digest}-overview.png"
             if not overview_path.exists():
                 buffer = BytesIO()
-                image.convert("RGB").resize((max(1, int(width * scale)), max(1, int(height * scale)))).save(buffer, "PNG")
+                flattened.resize((max(1, int(width * scale)), max(1, int(height * scale)))).save(buffer, "PNG")
                 write_bytes(overview_path, buffer.getvalue())
-            tiles: list[str] = []
+            boxes: list[tuple[int, int, tuple[int, int, int, int]]] = []
             step = TILE - OVERLAP
             for top in range(0, max(1, height - OVERLAP), step):
                 for left in range(0, max(1, width - OVERLAP), step):
-                    box = (left, top, min(width, left + TILE), min(height, top + TILE))
-                    piece = image.crop(box).convert("RGB")
-                    if max(ImageStat.Stat(piece.convert("L")).stddev) < 3:
-                        continue
+                    boxes.append((top, left, (left, top, min(width, left + TILE), min(height, top + TILE))))
+            tiles: list[str] = []
+            for top, left, box in boxes:
+                piece = flattened.crop(box)
+                if max(ImageStat.Stat(piece.convert("L")).stddev) < 3:
+                    continue
+                target = directory / f"{digest}-y{top:05d}-x{left:05d}.png"
+                if not target.exists():
+                    buffer = BytesIO()
+                    piece.save(buffer, "PNG")
+                    write_bytes(target, buffer.getvalue())
+                tiles.append(str(target))
+            note = ""
+            if not tiles and boxes:
+                for top, left, box in boxes:
+                    piece = flattened.crop(box)
                     target = directory / f"{digest}-y{top:05d}-x{left:05d}.png"
                     if not target.exists():
                         buffer = BytesIO()
                         piece.save(buffer, "PNG")
                         write_bytes(target, buffer.getvalue())
                     tiles.append(str(target))
-            return width, height, str(overview_path), tiles, ""
+                note = "图片内容较稀疏，已保留全部切块以免漏读"
+            return width, height, str(overview_path), tiles, note
     except Exception:
         return 0, 0, "", [], "图片无法解码，未切块，需要交互端直接阅读"

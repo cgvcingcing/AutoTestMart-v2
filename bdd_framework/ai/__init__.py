@@ -1,1 +1,0 @@
-"""AI artifact provider boundary."""

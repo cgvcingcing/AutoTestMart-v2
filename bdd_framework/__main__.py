@@ -1,4 +1,4 @@
-from bdd_framework.cli import main
+from bdd_framework.qa.cli import main
 
 
 if __name__ == "__main__":

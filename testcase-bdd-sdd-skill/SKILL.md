@@ -111,17 +111,14 @@ description: 分析同一需求下的 PRD、需求说明、验收标准、原型
 
 ## 框架交接
 
-下游 AutoTestMart-v2 流程为：
+下游 `qa-agent` 流程为：
 
 ```text
-已评审的设计态 Gherkin
-  + OpenAPI operation index
-  → candidate Binding
-  → 具备完整 operation identity 的人工确认 operations
-  + OpenAPI 生成的 Case/Dataset
-  → 严格校验与编译
-  → 编译后的可执行 Feature
-  → 执行与严格报告
+已整理的需求证据
+  → 设计态 Gherkin 草稿（qa-agent check-gherkin 自查）
+  → qa-agent record --mode design
+  → qa-agent publish 输出本轮结果与待确认问题
+  → 用户批注并按轮修订
 ```
 
-本 Skill 在生成 candidate Binding 之前结束。它可以指出流程需要 OpenAPI、外部数据或环境信息，但不得伪造这些资产。
+本 Skill 只负责业务测试设计，在产出可评审的设计态 Gherkin 后交接给 `qa-agent`。它可以指出流程缺少哪些接口抓包、样例数据或环境信息，但不得伪造这些资料。

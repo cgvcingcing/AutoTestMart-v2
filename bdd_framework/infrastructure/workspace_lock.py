@@ -1,4 +1,4 @@
-"""Process-safe, re-entrant lock for one external workspace orchestration task."""
+"""Process-safe, re-entrant lock for local project persistence."""
 
 from __future__ import annotations
 
@@ -8,26 +8,23 @@ import json
 import os
 from pathlib import Path
 from threading import RLock, get_ident
+import time
 from typing import Iterator
 
-from bdd_framework.config.workspace import WorkspaceConfig, WorkspaceConfigError
+
+class DirectoryLockError(RuntimeError):
+    """Raised when a local project directory lock cannot be acquired."""
 
 
 _GUARD = RLock()
 _HELD: dict[Path, tuple[int, int]] = {}
-
-
-@contextmanager
-def workspace_lock(workspace: WorkspaceConfig, operation: str) -> Iterator[None]:
-    """Allow one mutating orchestration operation per workspace across processes."""
-    with directory_lock(workspace.orchestration_dir(), operation):
-        yield
+_CORRUPT_GRACE_SECONDS = 5.0
 
 
 @contextmanager
 def directory_lock(directory: Path, operation: str) -> Iterator[None]:
-    """Serialize persistent changes without requiring a legacy workspace config."""
-    path = directory / ".orchestration.lock"
+    """Serialize persistent changes across processes for one project directory."""
+    path = (directory / ".orchestration.lock").resolve()
     owner = get_ident()
     with _GUARD:
         held = _HELD.get(path)
@@ -52,14 +49,14 @@ def directory_lock(directory: Path, operation: str) -> Iterator[None]:
                     path.unlink(missing_ok=True)
 
 
-def _acquire(path: Path, operation: str) -> None:
+def _acquire(path: Path, operation: str, *, corrupt_grace_seconds: float = _CORRUPT_GRACE_SECONDS) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "pid": os.getpid(),
         "operation": operation,
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
-    for _ in range(2):
+    for _ in range(3):
         try:
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -68,24 +65,41 @@ def _acquire(path: Path, operation: str) -> None:
             if isinstance(pid, int) and not _process_exists(pid):
                 path.unlink(missing_ok=True)
                 continue
+            if not isinstance(pid, int) and _is_stale_corrupt_lock(path, corrupt_grace_seconds):
+                path.unlink(missing_ok=True)
+                continue
             detail = ", ".join(
                 f"{key}={owner.get(key)}" for key in ("pid", "operation", "started_at")
                 if owner.get(key) not in (None, "")
             )
-            raise WorkspaceConfigError(f"当前 workspace 已有 AI 编排任务运行：{detail or path}") from None
+            raise DirectoryLockError(f"当前目录已有任务正在写入：{detail or path}") from None
         else:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-                json.dump(payload, file, ensure_ascii=False)
-                file.flush()
-                os.fsync(file.fileno())
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                    json.dump(payload, file, ensure_ascii=False)
+                    file.flush()
+                    os.fsync(file.fileno())
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
             return
-    raise WorkspaceConfigError(f"无法获取 workspace 编排锁：{path}")
+    raise DirectoryLockError(f"无法获取目录写入锁：{path}")
+
+
+def _is_stale_corrupt_lock(path: Path, grace_seconds: float) -> bool:
+    try:
+        age = time.time() - path.stat().st_mtime
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return age >= grace_seconds
 
 
 def _read_owner(path: Path) -> dict[str, object]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return {}
     return value if isinstance(value, dict) else {}
 

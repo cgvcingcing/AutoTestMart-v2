@@ -19,11 +19,13 @@ from zipfile import ZipFile
 import yaml
 
 from bdd_framework.config.models import RedactionConfig
-from bdd_framework.config.redaction import redact_data
+from bdd_framework.config.redaction import REDACTED, is_sensitive_key, redact_data
+from bdd_framework.qa.captures import SAFE_HEADER_VALUES, is_capture, render
 from bdd_framework.qa.config import QAConfig, QAError, require_external
-from bdd_framework.qa.captures import is_capture, render
 from bdd_framework.qa.models import GROUP_LABELS, Question, Source, Visual
-from bdd_framework.qa.visuals import MAX_IMAGES, decode_data_uri, export_image, tile_image, write_bytes
+from bdd_framework.qa.visuals import (
+    MAX_IMAGE_BYTES, MAX_IMAGES, decode_data_uri, export_image, tile_image, write_bytes,
+)
 
 
 MAX_BYTES = 40_000_000
@@ -32,30 +34,90 @@ MAX_TEXT = 20_000
 REDACTION = RedactionConfig(max_text_length=4_000_000)
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff"}
 IGNORED_DIRS = {".git", ".qa-agent", ".venv", "node_modules", "__pycache__"}
+_CURL_COMMAND_PATTERN = re.compile(r"(?i)(?:^|[\s\"'`(])curl(?:\s|$)")
+_CURL_LONG_AUTH_PATTERN = re.compile(
+    r"(?i)(?<!\S)(?P<prefix>(?:--user|--cookie)(?:\s+|=))(?P<value>'[^']*'|\"[^\"]*\"|[^\s]+)"
+)
+_CURL_SHORT_AUTH_PATTERN = re.compile(
+    r"(?i)(?<!\S)(?P<prefix>(?:-u|-b)(?:\s+|=))(?P<value>'[^']*'|\"[^\"]*\"|[^\s]+)"
+)
+_CURL_HEADER_PATTERN = re.compile(
+    r"(?i)(?<!\S)(?P<flag>(?:--header|-H)(?:\s+|=))(?P<quote>['\"])(?P<content>[^'\"]*?)(?P=quote)"
+)
+_CURL_DATA_PATTERN = re.compile(
+    r"(?i)(?<!\S)(?P<flag>(?:--data-raw|--data-binary|--data-urlencode|--data|-d)(?:\s+|=))"
+    r"(?:(?P<quote>['\"])(?P<quoted>.*?)(?P=quote)|(?P<bare>[^\s]+))"
+)
+
+
+def _redact_curl_data(body: str) -> str:
+    stripped = body.strip()
+    if stripped[:1] in "{[":
+        try:
+            parsed = json.loads(stripped)
+            return json.dumps(redact_data(parsed, config=REDACTION), ensure_ascii=False)
+        except json.JSONDecodeError:
+            return str(redact_data(body, config=REDACTION))
+    if "=" in body:
+        parts = []
+        for token in body.split("&"):
+            if "=" in token:
+                key, value = token.split("=", 1)
+                parts.append(f"{key}={REDACTED}" if is_sensitive_key(key) else f"{key}={redact_data(value, config=REDACTION)}")
+            else:
+                parts.append(str(redact_data(token, config=REDACTION)))
+        return "&".join(parts)
+    return str(redact_data(body, config=REDACTION))
+
+
+def _redact_curl_text(text: str) -> str:
+    text = _CURL_LONG_AUTH_PATTERN.sub(lambda match: match.group("prefix") + f"'{REDACTED}'", text)
+    if not _CURL_COMMAND_PATTERN.search(text):
+        return text
+    text = _CURL_SHORT_AUTH_PATTERN.sub(lambda match: match.group("prefix") + f"'{REDACTED}'", text)
+
+    def replace_header(match: re.Match[str]) -> str:
+        name, sep, _ = match.group("content").partition(":")
+        if sep and name.strip().lower() not in SAFE_HEADER_VALUES:
+            return f"{match.group('flag')}{match.group('quote')}{name}: {REDACTED}{match.group('quote')}"
+        return match.group(0)
+
+    def replace_data(match: re.Match[str]) -> str:
+        if match.group("quote") is not None:
+            redacted = _redact_curl_data(match.group("quoted"))
+            return f"{match.group('flag')}{match.group('quote')}{redacted}{match.group('quote')}"
+        return f"{match.group('flag')}{_redact_curl_data(match.group('bare'))}"
+
+    text = _CURL_HEADER_PATTERN.sub(replace_header, text)
+    text = _CURL_DATA_PATTERN.sub(replace_data, text)
+    return text
 
 
 def safe(value: object) -> object:
-    redacted = redact_data(value, config=REDACTION)
-
     def visit(item: object) -> object:
         if isinstance(item, dict):
             return {key: visit(child) for key, child in item.items()}
         if isinstance(item, list):
             return [visit(child) for child in item]
         if isinstance(item, str):
-            return re.sub(
-                r"(?i)(?<!\S)(?P<prefix>(?:--user|--cookie|-u|-b)(?:\s+|=))(?P<value>'[^']*'|\"[^\"]*\"|[^\s]+)",
-                lambda match: match.group("prefix") + "'***REDACTED***'",
-                item,
-            )
+            return _redact_curl_text(item)
         return item
 
-    return visit(redacted)
+    return redact_data(visit(value), config=REDACTION)
 
 
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 SKIPPED_TAGS = {"script", "style", "nav", "button", "noscript", "template", "footer", "svg", "head"}
 SKIPPED_CLASSES = {"sidebar", "toc", "foot", "footer", "side-head", "side-foot", "hero-meta", "fl-badge"}
+_HEAD_CLOSERS = {
+    "body", "main", "article", "section", "header", "footer", "nav",
+    "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "table", "form",
+}
+_P_CLOSERS = {
+    "address", "article", "aside", "blockquote", "div", "dl", "fieldset", "footer",
+    "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "main", "nav",
+    "ol", "p", "pre", "section", "table", "ul",
+}
 
 
 class HTMLText(HTMLParser):
@@ -64,7 +126,7 @@ class HTMLText(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.stack: list[tuple[str, bool]] = []
-        self.parts: list[tuple[str, str]] = []
+        self.parts: list[tuple[str, str, int | None]] = []
         self.images: list[tuple[str, str, str, str]] = []
 
     def _skipped(self) -> bool:
@@ -74,14 +136,26 @@ class HTMLText(HTMLParser):
         tags = {tag for tag, _ in self.stack}
         return "article" if "article" in tags else "main" if "main" in tags else "body"
 
+    def _close_open(self, tag: str) -> None:
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                return
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _HEAD_CLOSERS and any(open_tag == "head" for open_tag, _ in self.stack):
+            self._close_open("head")
+        if tag in _P_CLOSERS and self.stack and self.stack[-1][0] == "p":
+            self.stack.pop()
+        if tag == "button" and any(open_tag == "button" for open_tag, _ in self.stack):
+            self._close_open("button")
         values = dict(attrs)
         if tag == "img":
             if not self._skipped() and values.get("src"):
                 alt = " ".join((values.get("alt") or "").split())[:200]
-                near = next((text for scope, text in reversed(self.parts) if not text.startswith("[图片 ")), "")
+                near = next((text for _, text, image_no in reversed(self.parts) if image_no is None), "")
                 self.images.append((values["src"] or "", alt, near[:80], self._scope()))
-                self.parts.append((self._scope(), f"[图片 {len(self.images):02d}：{alt or '无替代文字'}]"))
+                self.parts.append((self._scope(), alt or "无替代文字", len(self.images)))
             return
         if tag in VOID_TAGS:
             return
@@ -90,18 +164,19 @@ class HTMLText(HTMLParser):
         self.stack.append((tag, skip))
 
     def handle_endtag(self, tag: str) -> None:
-        for index in range(len(self.stack) - 1, -1, -1):
-            if self.stack[index][0] == tag:
-                del self.stack[index:]
-                return
+        self._close_open(tag)
 
     def handle_data(self, data: str) -> None:
         if not self._skipped() and data.strip():
-            self.parts.append((self._scope(), " ".join(data.split())))
+            self.parts.append((self._scope(), " ".join(data.split()), None))
 
     def chosen(self) -> str:
-        scopes = {scope for scope, _ in self.parts} | {image[3] for image in self.images}
-        return "article" if "article" in scopes else "main" if "main" in scopes else "body"
+        scopes = {scope for scope, _, _ in self.parts} | {image[3] for image in self.images}
+        if "article" in scopes and "main" not in scopes:
+            return "article"
+        if "main" in scopes:
+            return "main"
+        return "body"
 
 
 def _decode(raw: bytes) -> str:
@@ -121,14 +196,49 @@ def _bounded_zip(raw: bytes) -> ZipFile:
     return archive
 
 
+def _extract_docx_text(document: ElementTree.Element) -> str:
+    paragraphs: list[str] = []
+
+    def walk(node: ElementTree.Element) -> None:
+        if node.tag.endswith("}p"):
+            chunks: list[str] = []
+
+            def collect_runs(element: ElementTree.Element) -> None:
+                if element.tag.endswith("}txbxContent"):
+                    return
+                if element.tag.endswith("}t"):
+                    chunks.append(element.text or "")
+                elif element.tag.endswith("}tab"):
+                    chunks.append("\t")
+                elif element.tag.endswith("}br") or element.tag.endswith("}cr"):
+                    chunks.append("\n")
+                for child in element:
+                    collect_runs(child)
+
+            collect_runs(node)
+            paragraphs.append("".join(chunks))
+            return
+        for child in node:
+            walk(child)
+
+    walk(document)
+    return "\n".join(paragraphs)
+
+
 def _html(path: Path, raw: bytes, assets: Path | None, images: list[Visual], notes: list[str]) -> tuple[str, list[str]]:
     parser = HTMLText()
     parser.feed(_decode(raw))
     scope = parser.chosen()
-    keep = (lambda item: item == "article") if scope == "article" else (lambda item: item in {"article", "main"}) if scope == "main" else (lambda item: True)
+    keep = (
+        (lambda item: item == "article")
+        if scope == "article"
+        else (lambda item: item in {"article", "main"})
+        if scope == "main"
+        else (lambda item: True)
+    )
     visuals: list[str] = []
     skipped: Counter[str] = Counter()
-    numbering = {}
+    numbering: dict[int, int] = {}
     for number, (source, alt, near, where) in enumerate(parser.images, 1):
         if not keep(where):
             continue
@@ -151,21 +261,30 @@ def _html(path: Path, raw: bytes, assets: Path | None, images: list[Visual], not
             skipped["远程图片未下载，需要另存为本地图片或由交互端核对"] += 1
             continue
         else:
-            asset = (path.parent / unquote(parsed.path)).resolve()
-            if not (asset.is_relative_to(path.parent) and asset.is_file() and asset.suffix.lower() in IMAGE_SUFFIXES):
+            if len(images) >= MAX_IMAGES:
+                skipped[f"超过 {MAX_IMAGES} 张的图片未导出"] += 1
+                continue
+            local = (path.parent / unquote(parsed.path)).resolve()
+            if not (local.is_relative_to(path.parent) and local.is_file() and local.suffix.lower() in IMAGE_SUFFIXES):
                 skipped["本地图片无法安全读取，需要补充图片资料"] += 1
                 continue
-            require_external(asset)
+            require_external(local)
+            if local.stat().st_size > MAX_IMAGE_BYTES:
+                skipped["本地图片超过 20 MB，未导出"] += 1
+                continue
+            asset = export_image(local.read_bytes(), assets, fallback_ext=local.suffix) if assets is not None else local
         images.append(Visual(index=index, path=str(asset), alt=alt, near_text=near))
         visuals.append(str(asset))
     for reason, count in skipped.items():
         notes.append(f"{count} 张图片：{reason}。")
     text = []
-    for where, part in parser.parts:
+    for where, part, image_no in parser.parts:
         if not keep(where):
             continue
-        match = re.fullmatch(r"\[图片 (\d+)：(.*)\]", part)
-        text.append(f"[图片 {numbering[int(match.group(1))]:02d}：{match.group(2)}]" if match else part)
+        if image_no is not None:
+            text.append(f"[图片 {numbering[image_no]:02d}：{part}]")
+        else:
+            text.append(part)
     if scope != "body":
         notes.append(f"只读取了正文区域（{scope}），已跳过目录、导航和页脚。")
     return "\n".join(text), visuals
@@ -191,7 +310,7 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
         if kind is None and suffix in {".har", ".chlsj"}:
             raise QAError("抓包文件不是 HAR 或 Charles JSON 会话格式；请在 Charles 中用 File → Export Session 导出 HAR 或 JSON Session。")
         if kind is None:
-            return json.dumps(safe(value), ensure_ascii=False, indent=2), visuals, notes
+            return json.dumps(safe(value), ensure_ascii=False, indent=2, default=str), visuals, notes
         listing, capture_notes = render(kind, value, safe)
         listing = str(safe(listing))
         notes += capture_notes
@@ -223,10 +342,7 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
     if suffix == ".docx":
         with _bounded_zip(raw) as archive:
             document = ElementTree.fromstring(archive.read("word/document.xml"))
-            text = "\n".join(
-                "".join(element.text or "" for element in paragraph.iter() if element.tag.endswith("}t"))
-                for paragraph in document.iter() if paragraph.tag.endswith("}p")
-            )
+            text = _extract_docx_text(document)
             if any(member.startswith("word/media/") for member in archive.namelist()):
                 visuals.append(str(path))
                 notes.append("Word 包含图片，文字提取不能代替图文核对。")
@@ -242,10 +358,11 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
         try:
             preview = {}
             for sheet in workbook.worksheets[:20]:
+                sheet.reset_dimensions()
                 rows = list(sheet.iter_rows(max_row=11, values_only=True))
                 header = [str(value) for value in rows[0]] if rows else []
                 preview[sheet.title] = {"columns": header, "rows": [
-                    [safe({header[index]: value}).popitem()[1] for index, value in enumerate(row)]
+                    [safe({header[index] if index < len(header) else f"col_{index}": value}).popitem()[1] for index, value in enumerate(row)]
                     for row in rows[1:]
                 ]}
             notes.append("每张表预览前 11 行，最多 20 张表；公式按文本读取，不执行公式或宏。")
@@ -263,7 +380,7 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
             for sheet in workbook.sheets()[:20]:
                 header = [str(value) for value in sheet.row_values(0)] if sheet.nrows else []
                 preview[sheet.name] = {"columns": header, "rows": [
-                    [safe({header[index]: value}).popitem()[1] for index, value in enumerate(sheet.row_values(row))]
+                    [safe({header[index] if index < len(header) else f"col_{index}": value}).popitem()[1] for index, value in enumerate(sheet.row_values(row))]
                     for row in range(1, min(sheet.nrows, 11))
                 ]}
             notes.append("每张表只预览表头和前 10 行，最多 20 张表；第一行暂按表头处理。")
@@ -277,7 +394,12 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
             raise QAError("本地 PDF 提取需要 documents 扩展；也可由交互端直接阅读，不能当成已读。") from None
         reader = PdfReader(BytesIO(raw))
         if reader.is_encrypted:
-            raise QAError("PDF 已加密，本轮未读取。")
+            try:
+                unlocked = reader.decrypt("")
+            except Exception:
+                unlocked = 0
+            if not unlocked:
+                raise QAError("PDF 已加密，本轮未读取。")
         if len(reader.pages) > 100:
             raise QAError("PDF 超过 100 页，请按本次需求拆分。")
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
@@ -355,12 +477,14 @@ def read_source(path: Path, group: str, assets: Path | None = None) -> Source:
     return source
 
 
-def _paths(root: Path) -> list[Path]:
+def _paths(root: Path, *, excluded: set[Path] | None = None) -> list[Path]:
+    ignored = excluded or set()
     if root.is_file():
-        return [root]
+        return [] if root.resolve() in ignored else [root]
     if not root.is_dir():
         return []
     paths: list[Path] = []
+
     def onerror(error: OSError) -> None:
         raise QAError("资料目录无法完整遍历，请检查目录权限。") from None
 
@@ -368,8 +492,9 @@ def _paths(root: Path) -> list[Path]:
         directories[:] = sorted(name for name in directories if name not in IGNORED_DIRS and not name.startswith("."))
         for name in sorted(files):
             path = Path(directory) / name
-            if not name.startswith(".") and path.resolve().is_relative_to(root):
-                paths.append(path.resolve())
+            resolved = path.resolve()
+            if not name.startswith(".") and resolved not in ignored and resolved.is_relative_to(root):
+                paths.append(resolved)
                 if len(paths) > MAX_FILES:
                     return paths
     return paths
@@ -378,11 +503,12 @@ def _paths(root: Path) -> list[Path]:
 def collect_inputs(config: QAConfig) -> tuple[list[Source], list[Question], str]:
     sources: list[Source] = []
     issues: list[Question] = []
+    excluded = {config.path.resolve()}
     for group, root in config.inputs.items():
         if root is None:
             continue
         try:
-            paths = _paths(root)
+            paths = _paths(root, excluded=excluded)
         except QAError as error:
             issues.append(Question(category="inputs", question=f"这组资料未能读取：{GROUP_LABELS[group]}", reason=str(error)))
             continue

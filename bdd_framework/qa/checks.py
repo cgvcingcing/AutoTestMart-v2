@@ -9,14 +9,40 @@ from bdd_framework.qa.config import QAError
 
 
 SCOPE_TAGS = ("@api", "@api-indirect", "@e2e-pending", "@unresolved")
-BLOCK = re.compile(r"```(?:gherkin|feature)[^\n]*\n(.*?)```", re.S | re.I)
+_OPEN_FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*([A-Za-z0-9_-]*)(?:[ \t].*)?$")
 LEAKS = (
-    (re.compile(r"https?://\S+"), "URL"),
-    (re.compile(r"(?<![\w/])/(?:api|v\d+)/[\w{}./-]+"), "接口路径"),
-    (re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/"), "HTTP 方法与路径"),
-    (re.compile(r"\$\.[\w\[\]*.]+"), "JSONPath"),
-    (re.compile(r"(?i)\boperationId\b"), "operationId"),
+    (re.compile(r"https?://\S+", re.I), "URL"),
+    (re.compile(r"(?<![A-Za-z0-9_/])/(?:api|v\d+)/[\w{}./-]+", re.I), "接口路径"),
+    (re.compile(r"(?i)(?<![A-Za-z0-9_])(?:GET|POST|PUT|PATCH|DELETE)\s+/[\w{}./-]*"), "HTTP 方法与路径"),
+    (re.compile(r"\$(?:\.[\w\[\]*.]+|\[['\"][^'\"]+['\"]\])"), "JSONPath"),
+    (re.compile(r"(?i)\boperation_?id\b"), "operationId"),
 )
+
+
+def _extract_gherkin_blocks(text: str) -> list[str]:
+    """Extract ```gherkin / ~~~gherkin fenced blocks without breaking on indented DocStrings."""
+    blocks: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    capturing = False
+    current: list[str] = []
+    for line in text.splitlines():
+        if not fence_char:
+            match = _OPEN_FENCE.match(line)
+            if match:
+                fence, info = match.group(1), match.group(2).lower()
+                fence_char, fence_len = fence[0], len(fence)
+                capturing = info in {"gherkin", "feature"}
+                current = []
+            continue
+        close_pattern = rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
+        if re.match(close_pattern, line):
+            if capturing:
+                blocks.append("\n".join(current))
+            fence_char, fence_len, capturing, current = "", 0, False, []
+        elif capturing:
+            current.append(line)
+    return blocks
 
 
 def _scenarios(children: list[dict], inherited: list[str]):
@@ -34,7 +60,7 @@ def check_gherkin(text: str) -> list[str]:
         from gherkin.parser import Parser
     except ImportError:  # pragma: no cover - core dependency
         raise QAError("缺少 gherkin-official 依赖，无法检查测试设计。") from None
-    blocks = BLOCK.findall(text)
+    blocks = _extract_gherkin_blocks(text)
     if not blocks:
         raise QAError("测试设计草稿里没有 ```gherkin 代码块，请把设计态用例写成 Gherkin。")
     problems: list[str] = []
@@ -54,7 +80,9 @@ def check_gherkin(text: str) -> list[str]:
             continue
         features += 1
         feature_tags = [tag["name"] for tag in feature.get("tags", [])]
+        block_scenarios = 0
         for scenario, inherited in _scenarios(feature["children"], feature_tags):
+            block_scenarios += 1
             scenarios += 1
             own = [tag["name"] for tag in scenario.get("tags", [])]
             tags = inherited + own
@@ -68,6 +96,8 @@ def check_gherkin(text: str) -> list[str]:
                 problems.append(f"场景「{name}」需要且只能有一个范围标签（{' '.join(SCOPE_TAGS)}），当前 {len(scope)} 个。")
             else:
                 scopes[scope[0]] += 1
+        if block_scenarios == 0:
+            problems.append(f"第 {number} 个代码块没有场景（Scenario / Scenario Outline）。")
         for pattern, label in LEAKS:
             match = pattern.search(block)
             if match:

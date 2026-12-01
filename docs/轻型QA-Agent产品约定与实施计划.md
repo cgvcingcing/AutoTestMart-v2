@@ -197,3 +197,10 @@ R1 的本地工具已实现：路径解析、文字和样本预览、原图与�
 - v2 冻结与两次确认写入本文、README、CLAUDE.md、AGENTS.md 和共享 Skill。R4 执行计划与抓包重放仍未实现。
 
 用试用目录中的 doc-to-html 需求文档做了只读验证（图片导出到临时目录，未写入试用目录）：9 张内嵌图全部导出，8326 像素高的需求长图生成 21 个切块，侧栏目录和生成信息不再进入正文。
+
+## 2026-12-01 瘦身与止血记录
+
+- 归档并移除无引用 v2 资产：将冻结前快照 `1362bef` 同步至远程 `dev` / `release` / `main` 分支留档后，移除 OpenAPI / G0–G9 编排代码、旧 `autotestmart` CLI、`autotestmart-ai-orchestrator` Skill、旧工作区模板与 Schema、6 份 v2 专属文档、旧 `requirements.lock` 及 16 个旧测试文件。框架代码从 73 文件 / 12,185 行精简至 17 文件 / 2,639 行；核心依赖精简为 `click`、`gherkin-official`、`pydantic`、`PyYAML`。
+- 脱敏收口：解耦 `bdd_framework/config/redaction.py` 与 `models.py`；抓包接口清单改为请求头白名单保值（仅保留 `Content-Type` / `Accept` 的值，其余请求头与 Cookie 只保留字段名、值统一脱敏），统一覆盖 JSON/表单/multipart/XML 体、URL 矩阵参数（`;jsessionid`）、数据库连接串及 `curl` 多段 Cookie/`--data` 脱敏，同时按分词匹配避免误伤中文需求正文和 `signInDays`/`authorName` 等非敏感字段。原始抓包文件始终只读不改。
+- 流转与解析加固：解耦目录锁（`DirectoryLockError`，支持损坏锁自动恢复）；支持首轮缺资料后补齐原空缺资料组与项目目录移动恢复；上游草稿更新时保留下游缺资料任务的问题提示；同组带图资料统一受 `visuals_reviewed` 校验；加固 Gherkin 围栏解析（支持 DocString 与 `~~~` 围栏、禁止空 Feature）、HTML5 省略 `</head>` 与图片哨兵重编号、YAML 日期序列化、透明/稀疏大图切块、畸形抓包单条容错及 GBK 解码。
+- 验证结果：`pytest -q` 全量 102 项单元与集成测试通过；根目录临时审查目录已归档至仓库外。

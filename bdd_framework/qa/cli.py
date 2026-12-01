@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 from pydantic import ValidationError
 
-from bdd_framework.config.workspace import WorkspaceConfigError
+from bdd_framework.infrastructure.workspace_lock import DirectoryLockError
 from bdd_framework.qa.checks import check_gherkin
 from bdd_framework.qa.config import QAError, load_config, require_external
 from bdd_framework.qa.models import Draft, MODE_LABELS, Mode, Session, TaskPlan
@@ -28,7 +28,7 @@ def _with_config(function):
             raise click.ClickException("请指定仓库外的资料路径配置文件。")
         try:
             return function(*args, config=load_config(path), **kwargs)
-        except (QAError, WorkspaceConfigError) as error:
+        except (QAError, DirectoryLockError) as error:
             raise click.ClickException(str(error)) from None
         except ValidationError as error:
             fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in error.errors())
@@ -188,11 +188,21 @@ def check_gherkin_command(file: Path) -> None:
         text = path.read_text(encoding="utf-8-sig")
         if path.suffix.lower() == ".json":
             value = json.loads(text)
-            text = value.get("details", "") if isinstance(value, dict) else ""
+            details = value.get("details") if isinstance(value, dict) else None
+            if not isinstance(details, str):
+                raise QAError("草稿 JSON 缺少有效的文本 details 字段。")
+            text = details
         for line in check_gherkin(text):
             click.echo(line)
-    except (QAError, UnicodeError, json.JSONDecodeError) as error:
-        raise click.ClickException(str(error) if isinstance(error, QAError) else "文件不是有效的 UTF-8 文本或 JSON。") from None
+    except (QAError, UnicodeError, json.JSONDecodeError, OSError) as error:
+        message = (
+            str(error)
+            if isinstance(error, QAError)
+            else "无法读取文件，请检查路径和权限。"
+            if isinstance(error, OSError)
+            else "文件不是有效的 UTF-8 文本或 JSON。"
+        )
+        raise click.ClickException(message) from None
 
 
 @main.command("draft-schema")

@@ -1,6 +1,0 @@
-interface:
-  display_name: "AutoTestMart AI Orchestrator"
-  short_description: "编排需求澄清、BDD设计、接口执行和报告闭环"
-  default_prompt: "使用 $autotestmart-ai-orchestrator，从仓库外的需求材料与 OpenAPI 输入开始，按人工评审门禁完成 AI-BDD 自动化闭环。"
-policy:
-  allow_implicit_invocation: true
