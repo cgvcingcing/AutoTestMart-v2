@@ -2,11 +2,11 @@
 
 轻型本地 QA Agent 工具包：通过 Claude Code、Codex、ZCode 等交互端读取仓库外需求资料、Charles 抓包和样本数据，集中交付分轮结果与待确认问题，并在用户批注后持续修订。
 
-> 旧版 OpenAPI / G0–G9 编排实现保留在 Git 历史（`1362bef`，已同步至 `release`、`main` 分支），当前开发分支只保留轻型 `qa-agent` 主线、共享测试设计 Skill 与精简基础设施。
+> 旧版 OpenAPI / G0–G9 编排实现已归档于 Git 历史提交 `1362bef`，当前主线只保留轻型 `qa-agent` 控制面、通道 1 外部执行器协议、共享测试设计 Skill 与精简基础设施。
 
 ## 当前能力
 
-- **简易路径配置**：用户只需在仓库外填写 `requirements`、`interfaces`、`samples`（可选 `output_dir`），示例见 `config/templates/qa-agent.paths.example.yaml`。
+- **简易路径配置**：用户只需在仓库外填写 `requirements`、`interfaces`、`samples`（可选 `output_dir`、`executors`），示例见 `config/templates/qa-agent.paths.example.yaml`。
 - **多格式资料读取与图文核对**：
   - 支持 Markdown、TXT、HTML、Word（`.docx`）、PDF、CSV/TSV、Excel（`.xlsx`/`.xlsm`/`.xls`）、JSON/YAML 及截图；
   - HTML 只读取正文（`article`/`main`），跳过侧栏目录、导航和页脚，内嵌 base64 图片与相对路径图片自动导出到项目记录目录并在正文标注位置；超过 2000 像素的大图自动生成缩略图和带重叠切块（`qa-agent visuals` 列出路径）；
@@ -19,8 +19,12 @@
 - **单需求分轮交付与整份批注**：
   - 缺少某类资料的任务本轮跳过并汇总进问题文档，无依赖的其他任务照常完成；后续补齐原先空缺的资料组可直接继续，不被误判为切换需求；
   - 每轮在 `output_dir`（默认当前用户 `Downloads`）输出 `任务结果-*.md` 与 `待确认问题-*.md`，用户任意修改问题文档后调用 `feedback` 读取整份变更与差异，直到用户明确 `stop`。
+- **通道 1 外部执行器插件协议、一页执行计划与统一离线 HTML 报告**：
+  - 外置注册表（默认 `~/.config/autotestmart/executors.yaml`，模板见 `config/templates/executors.example.yaml`）通过 `manifest --json`（`atm.executor.manifest.v1`）自动发现外部垂直领域执行器；
+  - 含写操作任务必须生成指纹绑定的一页执行计划（`qa-agent plan create` → `plan approve` → `plan run`）；纯只读与离线核验免写审批，未确认写操作时写步骤自动跳过、只读项与人工清单照常执行；
+  - 支持从 Gherkin 导出防超车人工执行清单与回填解析（`qa-agent checklist export/parse`），以及**零前置配置快捷汇总**（`qa-agent report build`）将多份 `atm.result.v1` JSON 与人工结论合并输出为可筛选单文件离线 HTML + 精简 MD 报告（严格 Out-of-Tree 输出至用户指定目录或 `Downloads`），并自动解锁 `analysis` 失败定位。
 
-产品约定与演进路线见 [轻型 QA Agent 产品约定与实施计划](docs/轻型QA-Agent产品约定与实施计划.md)。后续按**控制面工作台 + 三通道混合执行（外部领域执行器插件 / 轻量抓包探针 / 人工 Gherkin 清单回填）+ 统一测试报告**分阶段推进；执行清单回填、外部执行器接入、轻量抓包探针、规则记忆与意图式造数尚未实现。
+产品约定与演进路线见 [轻型 QA Agent 产品约定与实施计划](docs/轻型QA-Agent产品约定与实施计划.md)。轻量抓包探针（通道 2）、规则记忆与意图式造数继续按真实痛点后置推进。
 
 ## 共享 Skill
 
@@ -58,4 +62,12 @@ qa-agent --config /path/to/qa-agent.yaml record --mode design /path/to/design-dr
 qa-agent --config /path/to/qa-agent.yaml publish
 qa-agent --config /path/to/qa-agent.yaml feedback /path/to/待确认问题-req-xxx-第1版.md
 qa-agent --config /path/to/qa-agent.yaml stop
+
+# 外部领域执行器发现、一页执行计划、人工清单与统一离线 HTML 报告（支持零 --config 快捷运行）
+qa-agent executors list
+qa-agent checklist export --gherkin /path/to/design.md --output /path/to/checklist.md
+qa-agent plan create --spec /path/to/plan-spec.json --output-dir /path/to/out
+qa-agent plan approve /path/to/执行计划-plan-xxx.json
+qa-agent plan run /path/to/执行计划-plan-xxx.json --checklist /path/to/checklist.md --output-dir /path/to/out
+qa-agent report build --result /path/to/res1.json --result /path/to/res2.json --output-dir /path/to/out
 ```

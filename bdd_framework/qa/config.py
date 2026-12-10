@@ -22,8 +22,9 @@ class PathConfig(BaseModel):
     interfaces: Path | None = None
     samples: Path | None = None
     output_dir: Path | None = None
+    executors: Path | None = None
 
-    @field_validator("requirements", "interfaces", "samples", "output_dir", mode="before")
+    @field_validator("requirements", "interfaces", "samples", "output_dir", "executors", mode="before")
     @classmethod
     def empty_path(cls, value: object) -> object:
         return None if value is None or isinstance(value, str) and not value.strip() else value
@@ -34,6 +35,7 @@ class QAConfig:
     path: Path
     inputs: dict[str, Path | None]
     output_dir: Path
+    executors: Path | None = None
 
     @property
     def project_dir(self) -> Path:
@@ -98,4 +100,5 @@ def load_config(path: Path) -> QAConfig:
     require_external(output)
     if any(root is not None and root.is_dir() and output.is_relative_to(root) for root in inputs.values()):
         raise QAError("结果目录位于资料目录内，会把产物重复当成输入。请把结果目录放在资料目录之外。")
-    return QAConfig(path=path, inputs=inputs, output_dir=output)
+    executors = resolve(model.executors)
+    return QAConfig(path=path, inputs=inputs, output_dir=output, executors=executors)

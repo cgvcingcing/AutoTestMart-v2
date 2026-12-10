@@ -157,7 +157,42 @@ def _available(sources: list[Source], group: str) -> bool:
     return any(source.group == group and source.status != "unreadable" for source in sources)
 
 
-def _prepare_tasks(plans: list[TaskPlan], sources: list[Source], round_number: int) -> list[Task]:
+def _runs_dir(config: QAConfig, requirement_id: str) -> Path:
+    return _child(_requirement_dir(config, requirement_id), "runs")
+
+
+def _has_run_evidence(config: QAConfig, requirement_id: str) -> bool:
+    directory = _runs_dir(config, requirement_id)
+    return directory.is_dir() and any(directory.glob("*.json"))
+
+
+def record_run_evidence(config: QAConfig, filename: str, payload_json: str) -> Path:
+    """Persist redacted run/report evidence under `.qa-agent/requirements/<id>/runs/` and unlock analysis."""
+    with directory_lock(config.project_dir, "qa-run-evidence"):
+        session = current_session(config)
+        directory = _runs_dir(config, session.requirement_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(filename).name
+        if not safe_name.endswith(".json"):
+            safe_name += ".json"
+        target = _child(directory, safe_name)
+        atomic_write_text(target, str(safe(payload_json)))
+        for task in session.tasks:
+            if task.mode == Mode.ANALYSIS and task.status == "skipped":
+                task.status = "pending"
+                task.summary = "已接入脱敏运行证据，可整理失败分析。"
+                task.questions = []
+        _save(config, session)
+        return target
+
+
+def _prepare_tasks(
+    plans: list[TaskPlan],
+    sources: list[Source],
+    round_number: int,
+    *,
+    has_run_evidence: bool = False,
+) -> list[Task]:
     tasks: list[Task] = []
     for plan in _order(plans):
         task = Task(mode=plan.mode, depends_on=plan.depends_on, origin_round=round_number)
@@ -166,7 +201,7 @@ def _prepare_tasks(plans: list[TaskPlan], sources: list[Source], round_number: i
             task.status = "skipped"
             task.summary = f"缺少可读取的{GROUP_LABELS[group]}，本轮暂未整理。"
             task.questions = [Question(category="inputs", question=f"请补充{GROUP_LABELS[group]}。", affected_modes=[task.mode], materials=MATERIALS[group])]
-        elif task.mode == Mode.ANALYSIS:
+        elif task.mode == Mode.ANALYSIS and not has_run_evidence:
             task.status = "skipped"
             task.summary = "本轮没有已接入的接口运行证据，暂未分析执行失败。"
             task.questions = [Question(category="execution", question="需要分析哪一次接口失败？", affected_modes=[task.mode], materials=[
@@ -200,7 +235,12 @@ def start_session(config: QAConfig, plans: list[TaskPlan], *, title: str | None 
                     _working(previous)
                     _unchanged(config, previous)
                     existing = {task.mode: task for task in previous.tasks}
-                    prepared = _prepare_tasks(ordered, previous.sources, previous.round_number)
+                    prepared = _prepare_tasks(
+                        ordered,
+                        previous.sources,
+                        previous.round_number,
+                        has_run_evidence=_has_run_evidence(config, previous.requirement_id),
+                    )
                     changed_modes = _expand_dependents(
                         ordered,
                         {plan.mode for plan in ordered if plan.mode not in existing or set(plan.depends_on) != set(existing[plan.mode].depends_on)},
@@ -258,7 +298,7 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
         if draft.status == "drafted":
             if task.depends_on and any(item.status != "drafted" for item in session.tasks if item.mode in task.depends_on):
                 raise QAError("这项任务依赖的草稿尚未完成，独立任务仍可继续。")
-            if mode != Mode.REPORT and not draft.sources:
+            if mode not in {Mode.REPORT, Mode.ANALYSIS} and not draft.sources:
                 raise QAError("草稿需要列出实际阅读的资料及其版本，不能把推断当成无来源的事实。")
             for reference in draft.sources:
                 source = next((item for item in session.sources if item.path == reference.path and item.digest == reference.digest), None)
@@ -277,8 +317,8 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
                     if source.group == group and source.status != "unreadable" and source.visuals and source.path not in reviewed_paths:
                         count = len(source.images) or len(source.visuals)
                         raise QAError(f"{Path(source.path).name} 含 {count} 张图片或扫描页，还未声明逐张阅读（visuals_reviewed）；不能只凭文字提交分析。")
-            if mode == Mode.ANALYSIS:
-                raise QAError("新版尚未接入正式运行证据，当前不能记录已完成的失败分析。")
+            if mode == Mode.ANALYSIS and not _has_run_evidence(config, session.requirement_id):
+                raise QAError("当前需求尚未接入正式运行证据，不能记录已完成的失败分析。")
         sanitized = Draft.model_validate(safe(draft.model_dump(mode="json")))
         checks = check_gherkin(sanitized.details) if mode == Mode.DESIGN and sanitized.status == "drafted" else []
         changed = (task.status, task.summary, task.details, task.questions, task.sources) != (sanitized.status, sanitized.summary, sanitized.details, sanitized.questions, sanitized.sources)
@@ -287,18 +327,22 @@ def record_draft(config: QAConfig, mode: Mode, draft: Draft) -> Session:
         task.questions, task.sources, task.origin_round = sanitized.questions, sanitized.sources, session.round_number
         if changed:
             affected = _expand_dependents(session.tasks, {mode})
+            has_evidence = _has_run_evidence(config, session.requirement_id)
             prepared = {
                 item.mode: item
                 for item in _prepare_tasks(
                     [TaskPlan(mode=item.mode, depends_on=item.depends_on) for item in session.tasks],
                     session.sources,
                     session.round_number,
+                    has_run_evidence=has_evidence,
                 )
             }
             for item in session.tasks:
                 if item.mode != mode and item.mode in affected:
                     required_group = REQUIRED_GROUPS.get(item.mode)
-                    if (required_group and not _available(session.sources, required_group)) or item.mode == Mode.ANALYSIS:
+                    if (required_group and not _available(session.sources, required_group)) or (
+                        item.mode == Mode.ANALYSIS and not has_evidence
+                    ):
                         fresh = prepared[item.mode]
                         item.status, item.summary = fresh.status, fresh.summary
                         item.details, item.questions, item.sources, item.checks = "", fresh.questions, [], []
@@ -336,7 +380,12 @@ def _refresh(config: QAConfig, session: Session, affected: set[Mode]) -> Session
     )}
     affected = _expand_dependents(session.tasks, affected)
     plans = [TaskPlan(mode=task.mode, depends_on=task.depends_on) for task in session.tasks]
-    prepared = _prepare_tasks(plans, sources, session.round_number)
+    prepared = _prepare_tasks(
+        plans,
+        sources,
+        session.round_number,
+        has_run_evidence=_has_run_evidence(config, session.requirement_id),
+    )
     previous = {task.mode: task for task in session.tasks}
     reset_report = Mode.REPORT in affected or bool(changed_groups)
     session.tasks = [

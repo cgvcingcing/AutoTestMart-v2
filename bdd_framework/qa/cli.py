@@ -2,19 +2,29 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from functools import wraps
 import json
 from pathlib import Path
+from typing import Any
 
 import click
 from pydantic import ValidationError
 
+from bdd_framework.infrastructure.files import atomic_write_text
 from bdd_framework.infrastructure.workspace_lock import DirectoryLockError
-from bdd_framework.qa.checks import check_gherkin
-from bdd_framework.qa.config import QAError, load_config, require_external
+from bdd_framework.qa.checklist import export_manual_checklist, load_scenarios_from_file, parse_manual_checklist
+from bdd_framework.qa.checks import check_gherkin, extract_scenarios
+from bdd_framework.qa.config import QAConfig, QAError, load_config, require_external
+from bdd_framework.qa.executors import discover_executor, load_executors_registry, load_result_file
 from bdd_framework.qa.models import Draft, MODE_LABELS, Mode, Session, TaskPlan
+from bdd_framework.qa.plan import (
+    PlanSpecItem, approve_plan, build_execution_plan, execute_plan, is_write_approved,
+    load_plan, load_plan_spec, render_execution_plan_md, save_plan,
+)
+from bdd_framework.qa.reporting import aggregate_report, write_report_bundle
 from bdd_framework.qa.service import (
-    current_session, publish_round, receive_feedback, record_draft,
+    current_session, publish_round, receive_feedback, record_draft, record_run_evidence,
     refresh_session, start_session, stop_session,
 )
 
@@ -209,6 +219,364 @@ def check_gherkin_command(file: Path) -> None:
 def draft_schema_command() -> None:
     """Print the internal draft schema without requiring a project config."""
     click.echo(json.dumps(Draft.model_json_schema(), ensure_ascii=False, indent=2))
+
+
+def _optional_config(ctx: click.Context) -> QAConfig | None:
+    path = ctx.find_root().obj.get("config")
+    return load_config(path) if path is not None else None
+
+
+def _handle_errors(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except (QAError, DirectoryLockError) as error:
+            raise click.ClickException(str(error)) from None
+        except ValidationError as error:
+            fields = ", ".join(".".join(str(part) for part in issue["loc"]) for issue in error.errors()[:8])
+            raise click.ClickException(f"数据结构不符合协议要求，请检查字段：{fields}。") from None
+        except OSError:
+            raise click.ClickException("本地文件操作失败，请检查路径、权限和可用空间后重试。") from None
+    return wrapped
+
+
+def _resolve_output_dir(explicit: Path | None, config: QAConfig | None) -> Path:
+    target = (explicit or (config.output_dir if config else Path.home() / "Downloads")).expanduser().resolve()
+    require_external(target)
+    return target
+
+
+def _session_scenarios(config: QAConfig | None) -> tuple[Session | None, list[dict[str, Any]]]:
+    if config is None:
+        return None, []
+    try:
+        session = current_session(config)
+    except QAError:
+        return None, []
+    design = next((task for task in session.tasks if task.mode == Mode.DESIGN and task.details), None)
+    return session, (extract_scenarios(design.details) if design is not None else [])
+
+
+@main.group("executors")
+def executors_group() -> None:
+    """Discover and inspect external Channel-1 domain executors."""
+
+
+@executors_group.command("list")
+@click.option("--executors", "executors_path", type=click.Path(path_type=Path), default=None, help="外置执行器注册表 YAML 路径")
+@click.option("--json-output", is_flag=True, default=False, help="以 JSON 格式输出发现结果")
+@click.pass_context
+@_handle_errors
+def executors_list_command(ctx: click.Context, executors_path: Path | None, json_output: bool) -> None:
+    """Discover all registered external executors via `manifest --json`."""
+    config = _optional_config(ctx)
+    registry = load_executors_registry(executors_path, config_executors=config.executors if config else None)
+    discovered = []
+    for alias, entry in sorted(registry.items()):
+        manifest = discover_executor(entry)
+        discovered.append({
+            "alias": alias,
+            "command": list(entry.command),
+            "cwd": str(entry.cwd) if entry.cwd else None,
+            "manifest": manifest.model_dump(mode="json"),
+        })
+    if json_output:
+        click.echo(json.dumps(discovered, ensure_ascii=False, indent=2))
+        return
+    if not discovered:
+        click.echo("当前执行器注册表为空。")
+        return
+    for item in discovered:
+        m = item["manifest"]
+        click.echo(f"{item['alias']} ({m['executor_id']} v{m['version']}) · {m['name']}")
+        for cap in m["capabilities"]:
+            mode_tag = "写操作" if cap["mode"] == "write" else "只读/离线"
+            gran_tag = "套件1:N" if cap["granularity"] == "suite" else "单场景1:1"
+            dry_tag = f" | 预检:{cap['dry_run_flag']}" if cap["supports_dry_run"] and cap["dry_run_flag"] else ""
+            click.echo(f"  - {cap['id']} [{mode_tag} · {gran_tag}{dry_tag}]：{cap['summary']}")
+
+
+@main.group("checklist")
+def checklist_group() -> None:
+    """Export and parse Channel-3 manual execution checklists."""
+
+
+@checklist_group.command("export")
+@click.option("--gherkin", "gherkin_file", type=click.Path(path_type=Path, exists=True, dir_okay=False), default=None, help="独立的 Gherkin / Markdown / 草稿 JSON 文件（不传时读取当前会话 design 草稿）")
+@click.option("--scope", "scopes", multiple=True, help="仅导出指定范围标签（如 @e2e-pending），可重复传参")
+@click.option("--title", default=None, help="清单标题")
+@click.option("--output", "output_path", type=click.Path(path_type=Path), default=None, help="清单输出路径（必须位于仓库外）")
+@click.pass_context
+@_handle_errors
+def checklist_export_command(
+    ctx: click.Context,
+    gherkin_file: Path | None,
+    scopes: tuple[str, ...],
+    title: str | None,
+    output_path: Path | None,
+) -> None:
+    """Export a concise anti-drift manual execution checklist."""
+    config = _optional_config(ctx)
+    session, scenarios = (None, load_scenarios_from_file(gherkin_file)) if gherkin_file else _session_scenarios(config)
+    if not scenarios:
+        raise QAError("未找到可导出的 Gherkin 场景；请传 --gherkin <文件>，或先在当前会话中记录 design 草稿。")
+    resolved_title = title or (session.title if session else (gherkin_file.stem if gherkin_file else "人工执行核对"))
+    req_id = session.requirement_id if session else None
+    content = export_manual_checklist(
+        scenarios,
+        title=resolved_title,
+        requirement_id=req_id,
+        only_scopes=set(scopes) if scopes else None,
+    )
+    if output_path is not None:
+        target = output_path.expanduser().resolve()
+    else:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stem = f"执行清单-{req_id or resolved_title}-{stamp}.md"
+        target = _resolve_output_dir(None, config) / stem
+    require_external(target)
+    atomic_write_text(target, content)
+    click.echo(f"人工执行清单已导出：{target}")
+
+
+@checklist_group.command("parse")
+@click.argument("checklist_file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+@click.option("--json-output", is_flag=True, default=False)
+@_handle_errors
+def checklist_parse_command(checklist_file: Path, json_output: bool) -> None:
+    """Parse a filled manual execution checklist into normalized results."""
+    items = parse_manual_checklist(checklist_file)
+    if json_output:
+        click.echo(json.dumps([item.model_dump(mode="json") for item in items], ensure_ascii=False, indent=2))
+        return
+    click.echo(f"已解析 {len(items)} 条人工核对项：")
+    for item in items:
+        click.echo(f"- {item.item_id} [{item.status}] {item.title}" + (f"（{item.note}）" if item.note else ""))
+
+
+@main.group("plan")
+def plan_group() -> None:
+    """Create, approve, and run one-page execution plans."""
+
+
+@plan_group.command("create")
+@click.option("--spec", "spec_file", type=click.Path(path_type=Path, exists=True, dir_okay=False), default=None, help="执行计划规格 JSON 文件")
+@click.option("--call", "calls", multiple=True, help="快捷指定调用（格式 executor:capability，可重复）")
+@click.option("--arg", "extra_args", multiple=True, help="仅单条 --call 时附加的参数，可重复")
+@click.option("--dry-run", is_flag=True, default=False, help="对 --call 条目启用只读预检")
+@click.option("--title", default=None, help="执行计划标题")
+@click.option("--executors", "executors_path", type=click.Path(path_type=Path), default=None, help="外置执行器注册表 YAML 路径")
+@click.option("--output-dir", type=click.Path(path_type=Path), default=None, help="计划输出目录（默认 Downloads）")
+@click.option("--json-output", is_flag=True, default=False)
+@click.pass_context
+@_handle_errors
+def plan_create_command(
+    ctx: click.Context,
+    spec_file: Path | None,
+    calls: tuple[str, ...],
+    extra_args: tuple[str, ...],
+    dry_run: bool,
+    title: str | None,
+    executors_path: Path | None,
+    output_dir: Path | None,
+    json_output: bool,
+) -> None:
+    """Generate a fingerprint-bound one-page execution plan (JSON + Markdown)."""
+    if spec_file is not None and calls:
+        raise QAError("--spec 与 --call 只需提供一种。")
+    if spec_file is None and not calls:
+        raise QAError("请通过 --spec <json> 或 --call <executor:capability> 指定执行项。")
+    config = _optional_config(ctx)
+    session, scenarios = _session_scenarios(config)
+    registry = load_executors_registry(executors_path, config_executors=config.executors if config else None)
+    if spec_file is not None:
+        doc = load_plan_spec(spec_file)
+        resolved_title = title or doc.title
+        specs = doc.entries
+        manual_scenarios = doc.manual_scenarios
+    else:
+        if extra_args and len(calls) > 1:
+            raise QAError("多条 --call 传参请使用 --spec JSON 规格文件。")
+        specs = []
+        for raw_call in calls:
+            if ":" not in raw_call:
+                raise QAError(f"--call 格式应为 executor:capability，当前为：{raw_call}")
+            ex_name, cap_name = raw_call.split(":", 1)
+            specs.append(
+                PlanSpecItem(
+                    executor=ex_name.strip(),
+                    capability=cap_name.strip(),
+                    args=list(extra_args),
+                    dry_run=dry_run,
+                )
+            )
+        resolved_title = title or (session.title if session else "快捷执行计划")
+        manual_scenarios = [str(s["scenario_id"]) for s in scenarios if s.get("scope") in {"@e2e-pending", "@unresolved"} and s.get("scenario_id")]
+
+    plan = build_execution_plan(
+        title=resolved_title,
+        specs=specs,
+        registry=registry,
+        requirement_id=session.requirement_id if session else None,
+        source_fingerprint=session.source_fingerprint if session else "",
+        manual_scenarios=manual_scenarios,
+    )
+    out_dir = _resolve_output_dir(output_dir, config)
+    json_path, md_path = save_plan(
+        plan,
+        out_dir / f"执行计划-{plan.plan_id}.json",
+        out_dir / f"执行计划-{plan.plan_id}.md",
+    )
+    if json_output:
+        click.echo(json.dumps({"plan": plan.model_dump(mode="json"), "json_file": str(json_path), "md_file": str(md_path)}, ensure_ascii=False, indent=2))
+        return
+    click.echo(f"一页执行计划已生成：{md_path}")
+    click.echo(f"计划文件：{json_path}")
+    click.echo(f"计划指纹：{plan.plan_fingerprint[:16]}")
+    if plan.requires_write_approval:
+        click.echo("状态：包含写操作，需确认后执行 `qa-agent plan approve <plan.json>`；未确认直接运行将仅执行只读项。")
+    else:
+        click.echo("状态：纯只读 / 离线计划，可直接执行 `qa-agent plan run <plan.json>`。")
+
+
+@plan_group.command("approve")
+@click.argument("plan_file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+@click.option("--note", default="", help="确认说明")
+@click.option("--json-output", is_flag=True, default=False)
+@_handle_errors
+def plan_approve_command(plan_file: Path, note: str, json_output: bool) -> None:
+    """Explicitly approve write operations bound to the current plan fingerprint."""
+    plan = load_plan(plan_file)
+    approved = approve_plan(plan, note=note)
+    md_sibling = plan_file.with_suffix(".md")
+    json_path, md_path = save_plan(approved, plan_file, md_sibling if md_sibling.exists() else None)
+    if json_output:
+        click.echo(approved.model_dump_json(indent=2))
+        return
+    click.echo(f"已确认执行计划：{json_path}（指纹 {approved.plan_fingerprint[:16]}）")
+    if md_path:
+        click.echo(f"已同步更新一页计划：{md_path}")
+
+
+@plan_group.command("run")
+@click.argument("plan_file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+@click.option("--executors", "executors_path", type=click.Path(path_type=Path), default=None, help="外置执行器注册表 YAML 路径")
+@click.option("--checklist", "checklist_file", type=click.Path(path_type=Path, exists=True, dir_okay=False), default=None, help="可选：合并人工回填清单")
+@click.option("--gherkin", "gherkin_file", type=click.Path(path_type=Path, exists=True, dir_okay=False), default=None, help="可选：用于计算场景覆盖的设计态 Gherkin 文件")
+@click.option("--output-dir", type=click.Path(path_type=Path), default=None, help="报告输出目录（默认 Downloads）")
+@click.option("--json-output", is_flag=True, default=False)
+@click.pass_context
+@_handle_errors
+def plan_run_command(
+    ctx: click.Context,
+    plan_file: Path,
+    executors_path: Path | None,
+    checklist_file: Path | None,
+    gherkin_file: Path | None,
+    output_dir: Path | None,
+    json_output: bool,
+) -> None:
+    """Execute a plan under tiered read/write gating and generate unified offline HTML/MD reports."""
+    config = _optional_config(ctx)
+    plan = load_plan(plan_file)
+    registry = load_executors_registry(
+        executors_path,
+        config_executors=config.executors if config else None,
+        allow_missing=not plan.entries,
+    )
+    results = execute_plan(plan, registry)
+    manual_items = parse_manual_checklist(checklist_file) if checklist_file else []
+    session, session_scns = _session_scenarios(config)
+    scenarios = load_scenarios_from_file(gherkin_file) if gherkin_file else session_scns
+
+    report = aggregate_report(
+        results,
+        manual_items=manual_items,
+        scenarios=scenarios,
+        title=plan.title,
+        requirement_id=plan.requirement_id or (session.requirement_id if session else None),
+        source_fingerprint=plan.source_fingerprint or (session.source_fingerprint if session else ""),
+        plan_id=plan.plan_id,
+    )
+    out_dir = _resolve_output_dir(output_dir, config)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    written = write_report_bundle(report, output_dir=out_dir, stem=f"测试报告-{plan.plan_id}-{stamp}")
+    if config is not None and session is not None:
+        record_run_evidence(config, f"{report.report_id}.json", report.model_dump_json(indent=2) + "\n")
+
+    if json_output:
+        click.echo(json.dumps({"report": report.model_dump(mode="json"), "files": written}, ensure_ascii=False, indent=2))
+        return
+    c = report.counts
+    click.echo(f"执行完成 · {report.title}")
+    click.echo(
+        f"统计：总计 {c.total} | 已执行 {c.executed}（通过 {c.passed} / 不通过 {c.failed} / 异常 {c.error} / 观察 {c.observed} / 预检 {c.dry_run}）| 未执行 {c.not_executed}"
+    )
+    if plan.requires_write_approval and not is_write_approved(plan):
+        click.echo("提示：本次计划包含未确认的写操作，已自动跳过，只读项与人工清单已照常汇总。")
+    click.echo(f"离线 HTML 报告：{written['html']}")
+    click.echo(f"精简 MD 报告：{written['md']}")
+
+
+@main.group("report")
+def report_group() -> None:
+    """Build unified offline HTML/MD reports directly from executor results and checklists."""
+
+
+@report_group.command("build")
+@click.option("--result", "result_files", multiple=True, type=click.Path(path_type=Path, exists=True, dir_okay=False), help="标准 atm.result.v1 JSON 文件，可重复传入")
+@click.option("--checklist", "checklist_file", type=click.Path(path_type=Path, exists=True, dir_okay=False), default=None, help="可选：已填写的人工执行清单 Markdown")
+@click.option("--gherkin", "gherkin_file", type=click.Path(path_type=Path, exists=True, dir_okay=False), default=None, help="可选：上游设计态 Gherkin 文件（计算未测覆盖）")
+@click.option("--title", default="联合测试结果报告", help="报告标题")
+@click.option("--output-dir", type=click.Path(path_type=Path), default=None, help="报告输出目录（默认 Downloads）")
+@click.option("--stem", default=None, help="可选：输出文件名前缀")
+@click.option("--json-output", is_flag=True, default=False)
+@click.pass_context
+@_handle_errors
+def report_build_command(
+    ctx: click.Context,
+    result_files: tuple[Path, ...],
+    checklist_file: Path | None,
+    gherkin_file: Path | None,
+    title: str,
+    output_dir: Path | None,
+    stem: str | None,
+    json_output: bool,
+) -> None:
+    """Merge 1..N atm.result.v1 JSON files and optional manual checklist into offline HTML/MD reports."""
+    if not result_files and checklist_file is None:
+        raise QAError("至少提供一份 --result JSON 文件或一份 --checklist 人工清单。")
+    config = _optional_config(ctx)
+    session, session_scns = _session_scenarios(config)
+    results = [load_result_file(path) for path in result_files]
+    manual_items = parse_manual_checklist(checklist_file) if checklist_file else []
+    scenarios = load_scenarios_from_file(gherkin_file) if gherkin_file else session_scns
+
+    report = aggregate_report(
+        results,
+        manual_items=manual_items,
+        scenarios=scenarios,
+        title=title,
+        requirement_id=session.requirement_id if session else None,
+        source_fingerprint=session.source_fingerprint if session else "",
+    )
+    out_dir = _resolve_output_dir(output_dir, config)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    written = write_report_bundle(report, output_dir=out_dir, stem=stem or f"测试报告-{stamp}")
+    if config is not None and session is not None:
+        record_run_evidence(config, f"{report.report_id}.json", report.model_dump_json(indent=2) + "\n")
+
+    if json_output:
+        click.echo(json.dumps({"report": report.model_dump(mode="json"), "files": written}, ensure_ascii=False, indent=2))
+        return
+    c = report.counts
+    click.echo(f"报告已生成 · {report.title}")
+    click.echo(
+        f"统计：总计 {c.total} | 已执行 {c.executed}（通过 {c.passed} / 不通过 {c.failed} / 异常 {c.error} / 观察 {c.observed} / 预检 {c.dry_run}）| 未执行 {c.not_executed}"
+    )
+    click.echo(f"离线 HTML 报告：{written['html']}")
+    click.echo(f"精简 MD 报告：{written['md']}")
 
 
 if __name__ == "__main__":

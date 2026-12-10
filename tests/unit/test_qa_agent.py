@@ -97,7 +97,13 @@ def test_output_directory_cannot_be_inside_materials(qa_project):
 
 
 def test_config_schema_describes_only_user_paths():
-    assert set(PathConfig.model_json_schema()["properties"]) == {"requirements", "interfaces", "samples", "output_dir"}
+    assert set(PathConfig.model_json_schema()["properties"]) == {
+        "requirements",
+        "interfaces",
+        "samples",
+        "output_dir",
+        "executors",
+    }
 
 
 def test_external_boundary_also_applies_when_code_is_installed_as_a_wheel(qa_project, monkeypatch, tmp_path):

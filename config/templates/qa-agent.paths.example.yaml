@@ -5,3 +5,5 @@ interfaces: ""
 samples: ""
 # 结果目录，留空时默认写入当前用户的 Downloads。
 output_dir: ""
+# 可选：外部领域执行器注册表（YAML），留空时默认读取 ~/.config/autotestmart/executors.yaml。
+executors: ""

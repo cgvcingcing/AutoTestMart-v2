@@ -54,6 +54,72 @@ def _scenarios(children: list[dict], inherited: list[str]):
             yield child["scenario"], inherited
 
 
+def extract_scenarios(text: str) -> list[dict[str, object]]:
+    """Extract parsed Scenario/Scenario Outline metadata from ```gherkin blocks."""
+    try:
+        from gherkin.parser import Parser
+    except ImportError:  # pragma: no cover - core dependency
+        raise QAError("缺少 gherkin-official 依赖，无法解析 Gherkin 场景。") from None
+    blocks = _extract_gherkin_blocks(text)
+    if not blocks:
+        stripped = text.strip()
+        if any(line.lstrip().startswith(("Feature:", "功能:", "# language:")) for line in stripped.splitlines()[:5]):
+            blocks = [stripped]
+    extracted: list[dict[str, object]] = []
+    for block in blocks:
+        try:
+            document = Parser().parse(block)
+        except Exception:
+            continue
+        feature = document.get("feature")
+        if not feature:
+            continue
+        feature_name = str(feature.get("name") or "").strip()
+        feature_tags = [tag["name"] for tag in feature.get("tags", [])]
+        for child in feature.get("children", []):
+            if "rule" in child:
+                rule = child["rule"]
+                rule_name = str(rule.get("name") or "").strip()
+                rule_tags = feature_tags + [tag["name"] for tag in rule.get("tags", [])]
+                for item in rule.get("children", []):
+                    if "scenario" in item:
+                        extracted.append(_scenario_record(item["scenario"], rule_tags, feature_name, rule_name))
+            elif "scenario" in child:
+                extracted.append(_scenario_record(child["scenario"], feature_tags, feature_name, ""))
+    return extracted
+
+
+def _scenario_record(
+    scenario: dict[str, object],
+    inherited_tags: list[str],
+    feature_name: str,
+    rule_name: str,
+) -> dict[str, object]:
+    own_tags = [tag["name"] for tag in scenario.get("tags", [])]  # type: ignore[union-attr]
+    all_tags = inherited_tags + own_tags
+    scn_ids = [tag for tag in own_tags if tag.startswith("@SCN-")]
+    scopes = [tag for tag in all_tags if tag in SCOPE_TAGS]
+    steps = [
+        f"{str(step.get('keyword', '')).strip()} {str(step.get('text', '')).strip()}".strip()
+        for step in scenario.get("steps", [])  # type: ignore[union-attr]
+        if isinstance(step, dict)
+    ]
+    examples_count = 0
+    for example in scenario.get("examples", []):  # type: ignore[union-attr]
+        if isinstance(example, dict):
+            examples_count += len(example.get("tableBody", []))
+    return {
+        "scenario_id": scn_ids[0] if scn_ids else "",
+        "name": str(scenario.get("name") or "未命名场景").strip(),
+        "scope": scopes[0] if scopes else "@unresolved",
+        "feature": feature_name,
+        "rule": rule_name,
+        "tags": all_tags,
+        "steps": steps,
+        "examples_count": examples_count,
+    }
+
+
 def check_gherkin(text: str) -> list[str]:
     """Return summary lines; raise QAError listing every problem found."""
     try:

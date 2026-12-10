@@ -1,0 +1,7 @@
+# 外部领域执行器注册表（放在仓库外，例如 ~/.config/autotestmart/executors.yaml 或项目工作目录）。
+# 仅填写启动命令、工作目录与超时上限；账号、密码、Token 和数据库凭据由各执行器自行从本地私有配置读取。
+executors:
+  example-executor:
+    command: ["/absolute/path/to/executor/.venv/bin/python", "-m", "example_executor"]
+    cwd: "/absolute/path/to/executor"
+    timeout_seconds: 180

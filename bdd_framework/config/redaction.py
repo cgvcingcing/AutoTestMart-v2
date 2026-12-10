@@ -33,6 +33,9 @@ _AUTHORIZATION_VALUE_PATTERN = re.compile(
     r"(?i)(?P<prefix>\b(?:authorization|proxy-authorization)\s*[:=]\s*)"
     r"(?P<value>(?:(?:bearer|basic|token|digest)\s+)?[^\s,;'\"]+)"
 )
+_STANDALONE_AUTH_SCHEME_PATTERN = re.compile(
+    r"(?i)(?P<prefix>\b(?:bearer|basic)\s+)(?P<value>[A-Za-z0-9._~+/=-]{12,})"
+)
 _CLI_SECRET_PATTERN = re.compile(
     r"(?i)(?P<prefix>--(?:password|passwd|token|secret|api-key)\s+)(?P<value>[^\s]+)"
 )
@@ -70,6 +73,7 @@ _SENSITIVE_SUBSTRINGS = (
     "auth_code",
 )
 REDACTED = "***REDACTED***"
+_NON_CREDENTIAL_KEY_CONTAINERS = frozenset({"target_origins", "table_counts", "row_counts"})
 _DEFAULT_NORMALIZED_KEYS = frozenset()
 
 
@@ -133,10 +137,15 @@ def contains_unredacted_sensitive_data(
     keys = {_normalize_key(item) for item in resolved.keys}
     query = {_normalize_key(item) for item in resolved.query_parameters}
 
-    def visit(item: Any) -> bool:
+    def visit(item: Any, *, key_as_service_alias: bool = False) -> bool:
         if isinstance(item, dict):
             for key, child in item.items():
-                if is_sensitive_key(str(key), keys):
+                key_text = str(key)
+                if key_text in _NON_CREDENTIAL_KEY_CONTAINERS and isinstance(child, dict):
+                    if visit(child, key_as_service_alias=True):
+                        return True
+                    continue
+                if not key_as_service_alias and is_sensitive_key(key_text, keys):
                     if child not in (None, "", resolved.mask):
                         return True
                     continue
@@ -192,12 +201,26 @@ def _is_prose_description(value: str) -> bool:
     return True
 
 
-def _redact(value: Any, keys: set[str], query: set[str], mask: str, limit: int) -> Any:
+def _redact(
+    value: Any,
+    keys: set[str],
+    query: set[str],
+    mask: str,
+    limit: int,
+    *,
+    key_as_service_alias: bool = False,
+) -> Any:
     if isinstance(value, dict):
-        return {
-            key: mask if is_sensitive_key(str(key), keys) else _redact(item, keys, query, mask, limit)
-            for key, item in value.items()
-        }
+        result: dict[Any, Any] = {}
+        for key, item in value.items():
+            key_text = str(key)
+            if key_text in _NON_CREDENTIAL_KEY_CONTAINERS and isinstance(item, dict):
+                result[key] = _redact(item, keys, query, mask, limit, key_as_service_alias=True)
+            elif not key_as_service_alias and is_sensitive_key(key_text, keys):
+                result[key] = mask
+            else:
+                result[key] = _redact(item, keys, query, mask, limit)
+        return result
     if isinstance(value, (list, tuple, set)):
         return [_redact(item, keys, query, mask, limit) for item in value]
     if isinstance(value, bytes):
@@ -230,6 +253,14 @@ def _redact_text(text: str, keys: set[str], query: set[str], mask: str, limit: i
         lambda match: (
             match.group(0)
             if _is_prose_description(match.group("value"))
+            else f"{match.group('prefix')}{mask}"
+        ),
+        text,
+    )
+    text = _STANDALONE_AUTH_SCHEME_PATTERN.sub(
+        lambda match: (
+            match.group(0)
+            if match.group("value") == mask
             else f"{match.group('prefix')}{mask}"
         ),
         text,

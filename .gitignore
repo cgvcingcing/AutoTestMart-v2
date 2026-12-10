@@ -29,6 +29,7 @@ env/
 # IDE相关
 .vscode/
 .idea/
+.openidea/
 *.swp
 *.swo
 *~

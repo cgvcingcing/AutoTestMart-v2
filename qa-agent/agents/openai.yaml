@@ -1,6 +1,6 @@
 interface:
   display_name: "AutoTestMart QA Agent"
-  short_description: "读取外置需求、接口与样本，集中交付草稿和问题，按用户批注修订下一版"
+  short_description: "读取外置资料批注修订，并支持外部领域执行器调度、人工清单与统一离线 HTML 报告"
   default_prompt: "使用 $qa-agent，读取我提供的外置资料，整理本轮结果和待确认问题，收到我的批注后继续修订。"
 policy:
   allow_implicit_invocation: true
