@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from difflib import unified_diff
 import errno
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import shutil
+from datetime import UTC, datetime
+from difflib import unified_diff
+from hashlib import sha256
+from pathlib import Path
 from tempfile import NamedTemporaryFile, mkdtemp
 from time import perf_counter
 from uuid import uuid4
@@ -23,10 +23,18 @@ from bdd_framework.qa.checks import check_gherkin
 from bdd_framework.qa.config import QAConfig, QAError, require_external
 from bdd_framework.qa.inputs import collect_inputs, safe
 from bdd_framework.qa.models import (
-    Draft, Feedback, GROUP_LABELS, MODE_LABELS, Mode, Question, Session, Source,
-    Task, TaskPlan, now,
+    GROUP_LABELS,
+    MODE_LABELS,
+    Draft,
+    Feedback,
+    Mode,
+    Question,
+    Session,
+    Source,
+    Task,
+    TaskPlan,
+    now,
 )
-
 
 REQUIRED_GROUPS = {Mode.REVIEW: "requirements", Mode.DESIGN: "requirements", Mode.DATA: "samples", Mode.API: "interfaces"}
 MATERIALS = {
@@ -368,7 +376,9 @@ def _refresh(config: QAConfig, session: Session, affected: set[Mode]) -> Session
         (source.group, _path_token(source.path, new_root)): (source.digest, source.status, source.notes)
         for source in sources
     }
-    changed_groups = {key[0] for key in old_files.keys() | new_files.keys() if old_files.get(key) != new_files.get(key)}
+    changed_groups: set[str] = {
+        key[0] for key in old_files.keys() | new_files.keys() if old_files.get(key) != new_files.get(key)
+    }
     changed_groups |= {
         group for group, path in config.inputs.items()
         if _path_token(session.input_paths.get(group), old_root) != _path_token(path, new_root)
@@ -610,7 +620,7 @@ def receive_feedback(config: QAConfig, *, path: Path | None = None, note: str | 
         if not selected <= {task.mode for task in session.tasks}:
             raise QAError("批注影响的任务不在本轮范围内。")
         feedback = Feedback(round_number=session.round_number, path=feedback_path, digest=sha256(text.encode()).hexdigest(), text=str(safe(text)), diff=str(safe(difference)), affected_modes=list(sorted(selected)))
-        session.timings_ms["human_waiting"] = round(max(0, (datetime.now(timezone.utc) - datetime.fromisoformat(session.updated_at)).total_seconds()) * 1000, 3)
+        session.timings_ms["human_waiting"] = round(max(0, (datetime.now(UTC) - datetime.fromisoformat(session.updated_at)).total_seconds()) * 1000, 3)
         session.feedback.append(feedback)
         session.round_number += 1
         session.phase = "working"

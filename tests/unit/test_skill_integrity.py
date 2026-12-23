@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import yaml
 from gherkin.parser import Parser
 
+from bdd_framework import __version__
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 QA_SKILL_ROOT = REPOSITORY_ROOT / "qa-agent"
@@ -88,3 +90,12 @@ def test_readme_exposes_qa_agent_and_design_skill_entrypoints():
     assert "1362bef" in readme
     assert "qa-agent --config" in readme
     assert "autotestmart --config" not in readme
+
+
+def test_package_version_and_agents_claude_instruction_parity():
+    pyproject = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["version"] == __version__
+
+    agents_norm = AGENTS_PATH.read_text(encoding="utf-8").replace("Codex", "Agent")
+    claude_norm = CLAUDE_MD_PATH.read_text(encoding="utf-8").replace("Claude Code", "Agent")
+    assert agents_norm == claude_norm, "AGENTS.md 与 CLAUDE.md 内容发生漂移，请保持同步"

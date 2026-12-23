@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections import Counter
 import json
 import re
+from collections import Counter
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from bdd_framework.config.redaction import REDACTED, is_sensitive_key
-
 
 MAX_ENTRIES = 5000
 MAX_BODY = 3000
@@ -98,8 +97,10 @@ def _entries(kind: str, value: Any) -> tuple[list[dict[str, Any]], int]:
             except ValueError:
                 malformed += 1
                 continue
-            post = request.get("postData") if isinstance(request.get("postData"), dict) else {}
-            content = response.get("content") if isinstance(response.get("content"), dict) else {}
+            raw_post = request.get("postData")
+            post: dict[str, Any] = raw_post if isinstance(raw_post, dict) else {}
+            raw_content = response.get("content")
+            content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
             request_type = str(post.get("mimeType", ""))
             response_type = str(content.get("mimeType", ""))
             entries.append({
@@ -119,13 +120,18 @@ def _entries(kind: str, value: Any) -> tuple[list[dict[str, Any]], int]:
             if not isinstance(item, dict):
                 malformed += 1
                 continue
-            request = item.get("request") if isinstance(item.get("request"), dict) else {}
-            response = item.get("response") if isinstance(item.get("response"), dict) else {}
-            request_body = request.get("body") if isinstance(request.get("body"), dict) else {}
-            response_body = response.get("body") if isinstance(response.get("body"), dict) else {}
-            request_header = request.get("header") if isinstance(request.get("header"), dict) else {}
-            request_type = str(request.get("mimeType", ""))
-            response_type = str(response.get("mimeType", ""))
+            raw_req = item.get("request")
+            chls_req: dict[str, Any] = raw_req if isinstance(raw_req, dict) else {}
+            raw_resp = item.get("response")
+            chls_resp: dict[str, Any] = raw_resp if isinstance(raw_resp, dict) else {}
+            raw_req_body = chls_req.get("body")
+            request_body: dict[str, Any] = raw_req_body if isinstance(raw_req_body, dict) else {}
+            raw_resp_body = chls_resp.get("body")
+            response_body: dict[str, Any] = raw_resp_body if isinstance(raw_resp_body, dict) else {}
+            raw_req_hdr = chls_req.get("header")
+            request_header: dict[str, Any] = raw_req_hdr if isinstance(raw_req_hdr, dict) else {}
+            request_type = str(chls_req.get("mimeType", ""))
+            response_type = str(chls_resp.get("mimeType", ""))
             entries.append({
                 "method": str(item.get("method", "")).upper(),
                 "host": str(item.get("host", "")),
@@ -138,7 +144,7 @@ def _entries(kind: str, value: Any) -> tuple[list[dict[str, Any]], int]:
                     request_body.get("encoding") or request_body.get("encoded"),
                     request_type,
                 ),
-                "status": response.get("status"),
+                "status": chls_resp.get("status"),
                 "response_type": response_type,
                 "response_body": _decode_body(
                     response_body.get("text"),

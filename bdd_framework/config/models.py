@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 DEFAULT_SENSITIVE_KEYS = [
     "authorization",
     "proxy-authorization",

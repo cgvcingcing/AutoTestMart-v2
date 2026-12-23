@@ -11,7 +11,6 @@ from pathlib import Path
 from bdd_framework.infrastructure.files import atomic_write_bytes
 from bdd_framework.qa.config import require_external
 
-
 MAX_IMAGE_BYTES = 20_000_000
 MAX_IMAGES = 80
 MAX_PIXELS = 100_000_000

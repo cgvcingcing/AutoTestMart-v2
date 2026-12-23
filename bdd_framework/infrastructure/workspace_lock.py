@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from datetime import datetime, timezone
 import json
 import os
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock, get_ident
-import time
-from typing import Iterator
 
 
 class DirectoryLockError(RuntimeError):
@@ -54,7 +54,7 @@ def _acquire(path: Path, operation: str, *, corrupt_grace_seconds: float = _CORR
     payload = {
         "pid": os.getpid(),
         "operation": operation,
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": datetime.now(UTC).isoformat(),
     }
     for _ in range(3):
         try:

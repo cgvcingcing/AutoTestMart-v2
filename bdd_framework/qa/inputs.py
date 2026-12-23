@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import csv
+import json
+import os
+import re
+from collections import Counter
 from hashlib import sha256
 from html.parser import HTMLParser
 from io import BytesIO, StringIO
-import json
-import os
 from pathlib import Path
-import re
 from time import perf_counter
+from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -24,9 +25,13 @@ from bdd_framework.qa.captures import SAFE_HEADER_VALUES, is_capture, render
 from bdd_framework.qa.config import QAConfig, QAError, require_external
 from bdd_framework.qa.models import GROUP_LABELS, Question, Source, Visual
 from bdd_framework.qa.visuals import (
-    MAX_IMAGE_BYTES, MAX_IMAGES, decode_data_uri, export_image, tile_image, write_bytes,
+    MAX_IMAGE_BYTES,
+    MAX_IMAGES,
+    decode_data_uri,
+    export_image,
+    tile_image,
+    write_bytes,
 )
-
 
 MAX_BYTES = 40_000_000
 MAX_FILES = 200
@@ -93,8 +98,8 @@ def _redact_curl_text(text: str) -> str:
     return text
 
 
-def safe(value: object) -> object:
-    def visit(item: object) -> object:
+def safe(value: Any) -> Any:
+    def visit(item: Any) -> Any:
         if isinstance(item, dict):
             return {key: visit(child) for key, child in item.items()}
         if isinstance(item, list):
@@ -356,17 +361,17 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
             raise QAError("读取 Excel 需要安装 excel 扩展；可暂时提供 CSV。") from None
         workbook = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
         try:
-            preview = {}
+            xlsx_preview: dict[str, Any] = {}
             for sheet in workbook.worksheets[:20]:
                 sheet.reset_dimensions()
-                rows = list(sheet.iter_rows(max_row=11, values_only=True))
-                header = [str(value) for value in rows[0]] if rows else []
-                preview[sheet.title] = {"columns": header, "rows": [
+                sheet_rows = list(sheet.iter_rows(max_row=11, values_only=True))
+                header = [str(value) for value in sheet_rows[0]] if sheet_rows else []
+                xlsx_preview[sheet.title] = {"columns": header, "rows": [
                     [safe({header[index] if index < len(header) else f"col_{index}": value}).popitem()[1] for index, value in enumerate(row)]
-                    for row in rows[1:]
+                    for row in sheet_rows[1:]
                 ]}
             notes.append("每张表预览前 11 行，最多 20 张表；公式按文本读取，不执行公式或宏。")
-            return json.dumps(safe(preview), ensure_ascii=False, indent=2, default=str), visuals, notes
+            return json.dumps(safe(xlsx_preview), ensure_ascii=False, indent=2, default=str), visuals, notes
         finally:
             workbook.close()
     if suffix == ".xls":
@@ -376,15 +381,15 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
             raise QAError("旧版 Excel 需要安装 documents 扩展；可暂时另存为 XLSX 或 CSV。") from None
         workbook = xlrd.open_workbook(file_contents=raw, on_demand=True)
         try:
-            preview = {}
+            xls_preview: dict[str, Any] = {}
             for sheet in workbook.sheets()[:20]:
                 header = [str(value) for value in sheet.row_values(0)] if sheet.nrows else []
-                preview[sheet.name] = {"columns": header, "rows": [
+                xls_preview[sheet.name] = {"columns": header, "rows": [
                     [safe({header[index] if index < len(header) else f"col_{index}": value}).popitem()[1] for index, value in enumerate(sheet.row_values(row))]
                     for row in range(1, min(sheet.nrows, 11))
                 ]}
             notes.append("每张表只预览表头和前 10 行，最多 20 张表；第一行暂按表头处理。")
-            return json.dumps(safe(preview), ensure_ascii=False, indent=2, default=str), visuals, notes
+            return json.dumps(safe(xls_preview), ensure_ascii=False, indent=2, default=str), visuals, notes
         finally:
             workbook.release_resources()
     if suffix == ".pdf":
@@ -392,17 +397,17 @@ def _extract(path: Path, raw: bytes, assets: Path | None = None, images: list[Vi
             from pypdf import PdfReader
         except ImportError:
             raise QAError("本地 PDF 提取需要 documents 扩展；也可由交互端直接阅读，不能当成已读。") from None
-        reader = PdfReader(BytesIO(raw))
-        if reader.is_encrypted:
+        pdf_reader = PdfReader(BytesIO(raw))
+        if pdf_reader.is_encrypted:
             try:
-                unlocked = reader.decrypt("")
+                unlocked = bool(pdf_reader.decrypt(""))
             except Exception:
-                unlocked = 0
+                unlocked = False
             if not unlocked:
                 raise QAError("PDF 已加密，本轮未读取。")
-        if len(reader.pages) > 100:
+        if len(pdf_reader.pages) > 100:
             raise QAError("PDF 超过 100 页，请按本次需求拆分。")
-        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        text = "\n".join(page.extract_text() or "" for page in pdf_reader.pages)
         visuals.append(str(path))
         notes.append("PDF 文字已提取，扫描页和原型图片仍需交互端核对。")
         return text, visuals, notes
@@ -429,7 +434,7 @@ def _tile(source: Source, assets: Path | None) -> None:
 def read_source(path: Path, group: str, assets: Path | None = None) -> Source:
     """Read one file; `assets` is the project-local directory for exported images."""
     started = perf_counter()
-    source = Source(group=group, path=str(path), status="unreadable")
+    source = Source(group=cast(Any, group), path=str(path), status="unreadable")
     try:
         require_external(path)
         stat = path.stat()

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
-from hashlib import sha256
 import json
 import re
+from copy import deepcopy
+from hashlib import sha256
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from bdd_framework.config.models import DEFAULT_SENSITIVE_KEYS, RedactionConfig
-
 
 _URL_PATTERN = re.compile(
     r"(?:https?|mysql|postgres(?:ql)?|redis|mongodb|amqp)s?://[^\s<>'\"]+",
@@ -74,7 +73,7 @@ _SENSITIVE_SUBSTRINGS = (
 )
 REDACTED = "***REDACTED***"
 _NON_CREDENTIAL_KEY_CONTAINERS = frozenset({"target_origins", "table_counts", "row_counts"})
-_DEFAULT_NORMALIZED_KEYS = frozenset()
+_DEFAULT_NORMALIZED_KEYS: frozenset[str] = frozenset()
 
 
 def _config(config: RedactionConfig | None = None) -> RedactionConfig:

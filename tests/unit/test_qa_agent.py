@@ -9,12 +9,17 @@ import yaml
 from click.testing import CliRunner
 
 from bdd_framework.qa.cli import main
-from bdd_framework.qa.config import QAError, PathConfig, load_config
+from bdd_framework.qa.config import PathConfig, QAError, load_config
 from bdd_framework.qa.inputs import collect_inputs, read_source
 from bdd_framework.qa.models import Draft, Mode, Question, SourceRef, TaskPlan
 from bdd_framework.qa.service import (
-    current_session, publish_round, receive_feedback, record_draft,
-    refresh_session, start_session, stop_session,
+    current_session,
+    publish_round,
+    receive_feedback,
+    record_draft,
+    refresh_session,
+    start_session,
+    stop_session,
 )
 
 
@@ -408,7 +413,7 @@ def test_word_reader_preserves_paragraph_runs_and_flags_embedded_images(qa_proje
 
 def test_text_pdf_and_scanned_pdf_have_distinct_reading_states(qa_project):
     from pypdf import PdfWriter
-    from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
     path = qa_project.path.parent / "simulated.pdf"
     writer = PdfWriter()

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from functools import wraps
-import json
 from pathlib import Path
 from typing import Any
 
@@ -17,15 +17,27 @@ from bdd_framework.qa.checklist import export_manual_checklist, load_scenarios_f
 from bdd_framework.qa.checks import check_gherkin, extract_scenarios
 from bdd_framework.qa.config import QAConfig, QAError, load_config, require_external
 from bdd_framework.qa.executors import discover_executor, load_executors_registry, load_result_file
-from bdd_framework.qa.models import Draft, MODE_LABELS, Mode, Session, TaskPlan
+from bdd_framework.qa.models import MODE_LABELS, Draft, Mode, Session, TaskPlan
 from bdd_framework.qa.plan import (
-    PlanSpecItem, approve_plan, build_execution_plan, execute_plan, is_write_approved,
-    load_plan, load_plan_spec, render_execution_plan_md, save_plan,
+    PlanSpecItem,
+    approve_plan,
+    build_execution_plan,
+    execute_plan,
+    is_write_approved,
+    load_plan,
+    load_plan_spec,
+    save_plan,
 )
 from bdd_framework.qa.reporting import aggregate_report, write_report_bundle
 from bdd_framework.qa.service import (
-    current_session, publish_round, receive_feedback, record_draft, record_run_evidence,
-    refresh_session, start_session, stop_session,
+    current_session,
+    publish_round,
+    receive_feedback,
+    record_draft,
+    record_run_evidence,
+    refresh_session,
+    start_session,
+    stop_session,
 )
 
 
@@ -163,8 +175,16 @@ def stop_command(reason: str, json_output: bool, config) -> None:
 def visuals_command(json_output: bool, config) -> None:
     """List every image the agent must read before drafting, with tiles for large ones."""
     session = current_session(config)
-    items = [{"source": source.path, "status": source.status, "images": [image.model_dump(mode="json") for image in source.images],
-              "visuals": source.visuals} for source in session.sources if source.visuals]
+    items: list[dict[str, Any]] = [
+        {
+            "source": source.path,
+            "status": source.status,
+            "images": [image.model_dump(mode="json") for image in source.images],
+            "visuals": source.visuals,
+        }
+        for source in session.sources
+        if source.visuals
+    ]
     if json_output:
         click.echo(json.dumps(items, ensure_ascii=False, indent=2))
         return
@@ -272,7 +292,7 @@ def executors_list_command(ctx: click.Context, executors_path: Path | None, json
     """Discover all registered external executors via `manifest --json`."""
     config = _optional_config(ctx)
     registry = load_executors_registry(executors_path, config_executors=config.executors if config else None)
-    discovered = []
+    discovered: list[dict[str, Any]] = []
     for alias, entry in sorted(registry.items()):
         manifest = discover_executor(entry)
         discovered.append({

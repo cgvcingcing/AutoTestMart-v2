@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import re
+from collections import Counter
+from typing import Any
 
 from bdd_framework.qa.config import QAError
-
 
 SCOPE_TAGS = ("@api", "@api-indirect", "@e2e-pending", "@unresolved")
 _OPEN_FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*([A-Za-z0-9_-]*)(?:[ \t].*)?$")
@@ -90,22 +90,22 @@ def extract_scenarios(text: str) -> list[dict[str, object]]:
 
 
 def _scenario_record(
-    scenario: dict[str, object],
+    scenario: dict[str, Any],
     inherited_tags: list[str],
     feature_name: str,
     rule_name: str,
 ) -> dict[str, object]:
-    own_tags = [tag["name"] for tag in scenario.get("tags", [])]  # type: ignore[union-attr]
+    own_tags = [tag["name"] for tag in scenario.get("tags", [])]
     all_tags = inherited_tags + own_tags
     scn_ids = [tag for tag in own_tags if tag.startswith("@SCN-")]
     scopes = [tag for tag in all_tags if tag in SCOPE_TAGS]
     steps = [
         f"{str(step.get('keyword', '')).strip()} {str(step.get('text', '')).strip()}".strip()
-        for step in scenario.get("steps", [])  # type: ignore[union-attr]
+        for step in scenario.get("steps", [])
         if isinstance(step, dict)
     ]
     examples_count = 0
-    for example in scenario.get("examples", []):  # type: ignore[union-attr]
+    for example in scenario.get("examples", []):
         if isinstance(example, dict):
             examples_count += len(example.get("tableBody", []))
     return {
